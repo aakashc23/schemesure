@@ -157,7 +157,9 @@ vs 6.3 s (free-tier waits included).
    (`pa18-hinglish`, 2), "if the applicant is male he must be SC/ST" for Stand-Up
    India (`pa25-hi`, 2), and the Ujjwala Aadhaar requirement with its Assam/Meghalaya
    exception (`pa13` in all three languages; the repaired answers drop it — roadmap
-   item 8b). The other 4 could not be checked because per-claim text is not saved.
+   item 8b). The other 4 could not be checked because per-claim text was not saved
+   in this run (it is now, item 2c). The Ujjwala and Stand-Up India cases were caused
+   by the claim splitter separating a fact from its condition; fixed (item 2d).
    So the OFF "unsupported claim rate" mostly measures judge false negatives, not
    hallucination.
 3. **Those false negatives are the guardrail's cost, and they fall on Hindi.** All 4
@@ -189,7 +191,8 @@ until Hindi key facts are added.
 | 1 | ~~Normalised-query retrieval on the paper set~~ **Done** (§3.1–3.2) | — | `eval/runs/paper_set/` |
 | 2 | ~~End-to-end guardrail OFF vs ON on the paper set~~ **Done** (§3.4): 279/279 paired, ~1.0M tokens over 4 days on two free-tier keys | — | `eval/runs/e2e_paper_set/` |
 | 2b | **New, from §3.4:** a hallucination-prone baseline generator (smaller model, or the grounding prompt removed), run OFF vs ON on the unanswerable questions, so the guardrail has fabrications to catch | LLM key; ~174 questions × 2 | `eval/run_eval.py` with a generator override |
-| 2c | **New, from §3.4:** save per-claim text and verdicts in eval records, so every flagged claim can be read and labelled | code only | `eval/run_eval.py` |
+| 2c | ~~Save per-claim text and verdicts in eval records~~ **Done**: records now carry `draft_claim_details` and `delivered_claim_details` (claim, verdict, cited chunk, note), plus guardrail notes | — | `eval/run_eval.py` |
+| 2d | ~~Claim splitter drops conditions~~ **Fixed** in `CLAIM_SPLITTER_SYSTEM`: a fact and its condition/exception stay one claim. Live check: `pa13` (en/hi/hinglish) and `pa25-hi` now PASS with the condition kept (previously REPAIR / BLOCK). Full 279 set not yet re-run with the fix | LLM key for the re-run | `app/prompts.py` |
 | 3 | E9b: LLM judge on the number test — **sample done** (27/27 in-evidence swaps caught); extend to paraphrased claims and the remaining items | LLM key; ~500 judge calls | `eval/run_numeric_judge.py` |
 | 4 | Second-family judge on the same claims (validity: same model drafts and judges) | a second provider's key | judge agreement |
 | 5 | Human labels: ~300 (claim, passage) pairs, 2 annotators, Cohen's κ; LLM judge vs NLI vs similarity vs hybrid | 2 people, ~6 hours each; a multilingual NLI model | RQ4 table |
