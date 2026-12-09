@@ -127,6 +127,14 @@ What counts as a claim:
   make it self-contained: resolve "it", "the scheme", "this amount" into the
   actual name or figure so the claim can be checked on its own.
 - Keep numbers, amounts, ages and names exactly as the answer stated them.
+- NEVER separate a fact from its condition or exception. Words like "except",
+  "unless", "only if", "if the applicant is ...", "not mandatory for ...",
+  "(not for ...)" belong INSIDE the claim they qualify. Dropping them makes the
+  claim broader than the answer said, and a broader claim is wrong.
+  "Aadhaar (not mandatory for Assam and Meghalaya)" becomes ONE claim:
+  "Aadhaar is required, except for residents of Assam and Meghalaya" --
+  NOT "Aadhaar is required" plus a separate claim about Assam and Meghalaya.
+  "If the applicant is male, he must be SC/ST" stays one claim, with the "if".
 
 What to leave out:
 - Greetings, offers to help, disclaimers, and advice to visit a website or office.

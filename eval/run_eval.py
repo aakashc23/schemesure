@@ -211,6 +211,27 @@ def detect_refusal(
 # ==========================================================================
 
 
+def _claim_details(claims) -> list[dict]:
+    """
+    Every judged claim in full: text, verdict, cited chunk and Python's notes.
+
+    Saved so a flagged claim can be read and hand-labelled later. Counts alone
+    cannot tell a hallucination from a judge false negative (the 279-question run
+    showed most flagged claims were true facts present in the evidence).
+    """
+    return [
+        {
+            "claim": claim.claim,
+            "verdict": _enum_value(claim.verdict),
+            "evidence_chunk_id": claim.evidence_chunk_id,
+            "citation_valid": claim.citation_valid,
+            "note": claim.note,
+            "evidence_similarity": getattr(claim, "evidence_similarity", None),
+        }
+        for claim in claims or []
+    ]
+
+
 def _claim_sims(claims) -> list[list]:
     """[verdict, evidence_similarity, best_similarity] per judged claim."""
     rows = []
@@ -273,6 +294,13 @@ def base_record(row: dict, condition: str) -> dict:
         "audit_source": None,
         "audit_error": "",
         "claim_sims": [],
+        # Full per-claim records (see _claim_details). Draft = the pipeline's first
+        # check of the generated answer; delivered = whatever verdicts describe the
+        # text the user actually saw (PASS draft, repair re-check, or the audit).
+        "draft_claim_details": [],
+        "delivered_claim_details": [],
+        "guardrail_notes": [],
+        "ungrounded_tokens": [],
     }
 
 
@@ -338,6 +366,9 @@ def run_one(
     record["fabricated_citations"] = sum(
         1 for claim in guardrail.claims if not claim.citation_valid
     )
+    record["draft_claim_details"] = _claim_details(guardrail.claims)
+    record["guardrail_notes"] = list(getattr(guardrail, "notes", None) or [])
+    record["ungrounded_tokens"] = list(getattr(guardrail, "ungrounded_tokens", None) or [])
 
     # Production cost = what the backend reported + the normalizer call that this
     # harness made on its behalf (so numbers match what a real request costs).
@@ -419,6 +450,7 @@ def run_one(
                 1 for claim in delivered if claim.verdict != Verdict.SUPPORTED
             )
             record["claim_sims"] = _claim_sims(delivered)
+            record["delivered_claim_details"] = _claim_details(delivered)
             # Zero checkable claims => the model declined in its own words.
             refused, source = detect_refusal(status, response.answer, canned,
                                              audited_claim_count=len(delivered))

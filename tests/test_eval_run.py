@@ -3,6 +3,7 @@ Tests for eval/run_eval.py (summarise, refusal detection, run_one), eval/norm_ca
 and scripts/update_readme_eval.py. Hand-made records and fakes: no model, no network.
 """
 
+import json
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -265,6 +266,36 @@ def test_run_one_reuses_repair_report():
     record = go(response, auditor)
     assert auditor.calls == 0 and record["audit_source"] == "repair_report"
     assert record["delivered_claims"] == 1 and record["delivered_unsupported"] == 0
+
+
+def test_run_one_saves_claim_text_and_verdicts_for_draft_and_delivered():
+    """Counts alone cannot separate a hallucination from a judge false negative."""
+    draft = [ClaimCheck(claim="PMSBY max age is 70", verdict=Verdict.NOT_SUPPORTED,
+                        evidence_chunk_id="pmsby#x", citation_valid=False, note="fabricated"),
+             ClaimCheck(claim="Premium is Rs 20", verdict=Verdict.SUPPORTED,
+                        evidence_chunk_id="pm_kisan#benefits#0")]
+    repaired = GuardrailReport(decision=GuardrailDecision.PASS, claims=draft[1:])
+    response = fake_response(status=AnswerStatus.PARTIALLY_VERIFIED,
+                             decision=GuardrailDecision.REPAIR, claim_list=draft,
+                             repair_report=repaired)
+    response.guardrail.notes = ["1 claim(s) cited an evidence chunk that does not exist"]
+    response.guardrail.ungrounded_tokens = ["70"]
+    record = go(response, FakeAuditor(None))
+    assert [c["claim"] for c in record["draft_claim_details"]] == [
+        "PMSBY max age is 70", "Premium is Rs 20"]
+    first = record["draft_claim_details"][0]
+    assert first["verdict"] == "NOT_SUPPORTED" and first["citation_valid"] is False
+    assert first["evidence_chunk_id"] == "pmsby#x" and first["note"] == "fabricated"
+    assert [c["claim"] for c in record["delivered_claim_details"]] == ["Premium is Rs 20"]
+    assert record["guardrail_notes"] and record["ungrounded_tokens"] == ["70"]
+    json.dumps(record)  # must stay JSON-serialisable for the checkpoints
+
+
+def test_base_record_has_empty_claim_detail_fields():
+    record = make_record()
+    for key in ("draft_claim_details", "delivered_claim_details",
+                "guardrail_notes", "ungrounded_tokens"):
+        assert record[key] == []
 
 
 def test_run_one_service_unavailable_is_infra_failure():

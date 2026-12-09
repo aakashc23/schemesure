@@ -4,6 +4,9 @@ Small tests for pieces that have no other natural home:
 - refusal_message(): the right canned text for every refusal reason and language.
 - the repair prompt: it must carry the NORMALIZED query, never raw user text
   (audit finding H1).
+- the claim splitter prompt: conditions and exceptions must stay attached to their
+  fact (279-question eval: "Aadhaar (not mandatory for Assam and Meghalaya)" was
+  split into "Aadhaar is required", which the judge rightly rejected as too broad).
 - get_embedding_model(): two threads asking at once must load the model ONCE
   (audit finding M1: without a lock each start-up loaded its own ~470 MB copy).
 """
@@ -20,6 +23,7 @@ from app.prompts import (
     ANSWER_REPAIR_SYSTEM,
     ANSWER_REPAIR_USER,
     BLOCKED_MESSAGES,
+    CLAIM_SPLITTER_SYSTEM,
     REFUSAL_MESSAGES,
     SERVICE_UNAVAILABLE_MESSAGES,
     refusal_for,
@@ -72,6 +76,23 @@ class TestRepairPrompt:
     def test_repair_system_prompt_explains_the_evidence_markers(self):
         assert "[n]" in ANSWER_REPAIR_SYSTEM
         assert "position" in ANSWER_REPAIR_SYSTEM.lower()
+
+
+class TestClaimSplitterKeepsConditions:
+    def test_prompt_forbids_separating_a_fact_from_its_condition(self):
+        text = CLAIM_SPLITTER_SYSTEM.lower()
+        assert "never separate a fact from its condition or exception" in text
+        for word in ("except", "unless", "only if", "not mandatory for"):
+            assert word in text
+
+    def test_prompt_shows_the_ujjwala_aadhaar_case_as_one_claim(self):
+        assert ("Aadhaar is required, except for residents of Assam and Meghalaya"
+                in CLAIM_SPLITTER_SYSTEM)
+
+    def test_prompt_still_formats_as_plain_text(self):
+        # The system prompt is sent as-is (no .format), so stray braces are fine,
+        # but the JSON contract must still be there.
+        assert '"claims": [' in CLAIM_SPLITTER_SYSTEM
 
 
 class TestEmbeddingModelIsLoadedOnce:
