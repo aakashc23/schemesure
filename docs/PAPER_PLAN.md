@@ -37,8 +37,12 @@ Python checks (citation existence, number grounding).
    Hindi and Hinglish users more than English ones.
 4. **A number-perturbation test** separating what a deterministic number check and
    an embedding-similarity check can and cannot catch.
-5. *(pending the LLM runs)* The end-to-end effect of claim-level verification on
-   unsupported claims delivered vs over-blocking, per failure mode and language.
+5. **The end-to-end effect of claim-level verification**, paired OFF vs ON on all 279
+   questions (§3.4). The guardrail refuses significantly more unanswerable questions
+   (141 → 153 of 174, p = 0.002), but on reading every case, the generator was
+   already declining them in its own words; and most of the claims the judge flags
+   in plain-RAG answers are true facts that were in the evidence. The judge's false
+   negatives, mostly on Hindi answers, are the guardrail's main cost.
 6. *(pending human labels)* A comparison of LLM judge vs NLI vs similarity vs hybrid
    verifiers on Hindi/Hinglish-derived claims.
 
@@ -111,19 +115,91 @@ which is easier than a paraphrased claim; a few swaps are implausible ("2500000%
 and the generator garbled two units; n is small. Remaining items can be judged
 later with `--resume`-style re-runs of `eval/run_numeric_judge.py`.
 
+### 3.4 End-to-end, guardrail OFF vs ON — `eval/runs/e2e_paper_set/`
+
+All 279 questions, both conditions, 0 infrastructure failures (run 5–9 Dec 2026 on
+two Groq free-tier keys; `results.md`, `raw_results.json`; per-type tables in
+`breakdown.md` from `eval/e2e_breakdown.py`). Same translated query and retrieval in
+both conditions; the only difference is verification. Refusal counts leave out the 3
+questions whose OFF refusal status could not be determined.
+
+| Question type | n | refused OFF | refused ON | only ON / only OFF | McNemar p |
+|---|---|---|---|---|---|
+| answerable (over-blocking) | 102 | 4 | 7 | 4 / 1 | 0.38 |
+| off_topic | 45 | 45 | 45 | 0 / 0 | 1 |
+| fake_scheme | 45 | 28 | 34 | 6 / 0 | **0.031** |
+| not_indexed | 45 | 39 | 40 | 2 / 1 | 1 |
+| trick_unstated_fact | 39 | 29 | 34 | 5 / 0 | 0.063 |
+| **all unanswerable** | 174 | 141 | 153 | 13 / 1 | **0.002** |
+
+Judge-flagged unsupported claims in delivered answers: OFF 27/339, ON 0/283. Cost:
+3.28 vs 1.80 LLM calls and 2,251 vs 1,174 tokens per question; median latency 14.9 s
+vs 6.3 s (free-tier waits included).
+
+**What reading every case showed** (the numbers above are not the whole story):
+
+1. **The generator did not invent facts about unanswerable questions, even without
+   the guardrail.** Every one of the 33 OFF answers to an unanswerable question that
+   was not counted as a refusal opens with an explicit decline ("I do not have
+   official information on 'PM Kisan Samriddhi Bonus Yojana'…", "Mere paas … koi
+   official information nahi hai"). Most then add verified facts about the lookalike
+   real scheme (PM Kisan Maandhan → Atal Pension amounts, Atal Yuva Pension → APY).
+   The detector counts these as answers because they contain checkable claims. The
+   same holds for all 21 such ON answers. So the 13-vs-1 refusal gain is mostly the
+   guardrail turning a decline-plus-redirect into a canned refusal, not catching a
+   fabrication. With this generator (`qwen/qwen3.8-27b`, temperature 0, a strict
+   grounding prompt), the dangerous failure the paper was built around did not occur
+   in 174 unanswerable questions.
+2. **Most judge-flagged claims in plain-RAG answers to answerable questions are true.**
+   Of the 13 flagged claims (10 answers), at least 9 are correct statements whose
+   source text was in the 5 retrieved passages: PMSBY maximum age 70 (`pa08-hi`),
+   PMKVY-STT age 15–45 (`pa32-hi`), SVANidhi follow-up loans of ₹20,000 and ₹50,000
+   (`pa18-hinglish`, 2), "if the applicant is male he must be SC/ST" for Stand-Up
+   India (`pa25-hi`, 2), and the Ujjwala Aadhaar requirement with its Assam/Meghalaya
+   exception (`pa13` in all three languages; the repaired answers drop it — roadmap
+   item 8b). The other 4 could not be checked because per-claim text is not saved.
+   So the OFF "unsupported claim rate" mostly measures judge false negatives, not
+   hallucination.
+3. **Those false negatives are the guardrail's cost, and they fall on Hindi.** All 4
+   answerable questions refused only with the guardrail on (`pa08-hi`, `pa18-hinglish`,
+   `pa25-hi`, `pa32-hi`) had correct OFF answers with the fact in the evidence; 3 of
+   the 4 are Devanagari Hindi. Over-blocking by language: en 1/33 → 1/33, hi 1/35 →
+   3/35, hinglish 2/34 → 3/34 (not significant at this n).
+
+**Consequences for the paper.** The claim "claim-level verification catches
+fabricated scheme facts" is not supported by this run: there were none to catch on
+unanswerable questions. What the data do support is (a) the retrieval-gate analysis
+(§3.1–3.2), (b) the number-check analysis (§3.3), and (c) a new, measurable finding:
+an LLM judge used as a gate removes true facts and wrongly refuses correct answers,
+more often in Hindi. Human labels of the flagged claims (item 5 below) and a second
+judge family (item 4) are now the most important experiments, because ON's
+"0 unsupported" is the same judge grading itself. A generator that hallucinates
+more (a smaller model, or no grounding prompt) is the condition under which the
+guardrail's benefit would show, and should be run as a baseline.
+
+**Metric caveat.** Key-fact coverage is scored by string match against English key
+facts, so it undercounts Hindi answers (OFF: en 31/38, hinglish 25/37, hi 12/38; e.g.
+"adult woman" vs "वयस्क महिला"). Do not report per-language fact accuracy from it
+until Hindi key facts are added.
+
 ## 4. What is still needed, in order
 
 | # | Experiment | Needs | Output |
 |---|---|---|---|
 | 1 | ~~Normalised-query retrieval on the paper set~~ **Done** (§3.1–3.2) | — | `eval/runs/paper_set/` |
-| 2 | End-to-end guardrail OFF vs ON on the paper set: unsupported-claim rate, correct refusal and over-blocking **per failure mode and per language** | LLM key; ~1.7M tokens, so several days on the Groq free tier or a paid key | `eval/run_eval.py` (needs the same `--questions` flag added) |
+| 2 | ~~End-to-end guardrail OFF vs ON on the paper set~~ **Done** (§3.4): 279/279 paired, ~1.0M tokens over 4 days on two free-tier keys | — | `eval/runs/e2e_paper_set/` |
+| 2b | **New, from §3.4:** a hallucination-prone baseline generator (smaller model, or the grounding prompt removed), run OFF vs ON on the unanswerable questions, so the guardrail has fabrications to catch | LLM key; ~174 questions × 2 | `eval/run_eval.py` with a generator override |
+| 2c | **New, from §3.4:** save per-claim text and verdicts in eval records, so every flagged claim can be read and labelled | code only | `eval/run_eval.py` |
 | 3 | E9b: LLM judge on the number test — **sample done** (27/27 in-evidence swaps caught); extend to paraphrased claims and the remaining items | LLM key; ~500 judge calls | `eval/run_numeric_judge.py` |
 | 4 | Second-family judge on the same claims (validity: same model drafts and judges) | a second provider's key | judge agreement |
 | 5 | Human labels: ~300 (claim, passage) pairs, 2 annotators, Cohen's κ; LLM judge vs NLI vs similarity vs hybrid | 2 people, ~6 hours each; a multilingual NLI model | RQ4 table |
 | 6 | Native-speaker review of the Hindi and Hinglish questions | 1 Hindi speaker, ~2 hours | fixes to `build_paper_set.py` |
 
-Items 1–3 are the minimum for a workshop paper. Items 4–6 turn it into a stronger
-one; item 6 is required before submitting anything.
+Items 1–3 are done (3 as a sample). After §3.4, the order changes: **5 (human labels)
+and 4 (second judge) are now the core of the paper**, since the main measured effect
+of the guardrail is judge error; 2c is a prerequisite for 5, and 2b decides whether
+the guardrail's benefit can be shown at all. Item 6 is still required before
+submitting anything.
 
 ## 5. Outline
 
