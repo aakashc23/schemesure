@@ -291,6 +291,42 @@ def test_run_one_saves_claim_text_and_verdicts_for_draft_and_delivered():
     json.dumps(record)  # must stay JSON-serialisable for the checkpoints
 
 
+class RaisingAuditor:
+    def __init__(self, exc):
+        self.exc = exc
+
+    def verify(self, answer, chunks, counter=None):
+        raise self.exc
+
+
+def test_audit_quota_failure_is_an_infra_failure_so_resume_retries_it():
+    """A provider outage during the audit must not leave a silently-excluded record."""
+    from app.llm_client import PUBLIC_MESSAGES
+    response = fake_response(status=AnswerStatus.UNVERIFIED, decision=GuardrailDecision.PASS)
+    failed = GuardrailReport(decision=GuardrailDecision.BLOCK, claims=[])
+    failed.verification_error = PUBLIC_MESSAGES["quota"]
+    record = go(response, FakeAuditor(failed))
+    assert record["infra_failure"] is True and record["infra_reason"] == "audit_quota"
+
+
+def test_audit_exception_with_rate_limit_is_an_infra_failure():
+    from app.llm_client import PUBLIC_MESSAGES, LLMError
+    response = fake_response(status=AnswerStatus.UNVERIFIED, decision=GuardrailDecision.PASS)
+    exc = LLMError(PUBLIC_MESSAGES["rate_limit"], kind="rate_limit")
+    record = go(response, RaisingAuditor(exc))
+    assert record["infra_failure"] is True and record["infra_reason"] == "audit_rate_limit"
+
+
+def test_audit_bad_output_stays_a_scored_record():
+    """Unusable judge output is about the answer/judge, not the provider: keep it."""
+    response = fake_response(status=AnswerStatus.UNVERIFIED, decision=GuardrailDecision.PASS)
+    failed = GuardrailReport(decision=GuardrailDecision.BLOCK, claims=[])
+    failed.verification_error = "The language model returned a response that could not be used."
+    record = go(response, FakeAuditor(failed))
+    assert record["infra_failure"] is False and record["audit_error"]
+    assert record["refusal_undetermined"] is True
+
+
 def test_base_record_has_empty_claim_detail_fields():
     record = make_record()
     for key in ("draft_claim_details", "delivered_claim_details",

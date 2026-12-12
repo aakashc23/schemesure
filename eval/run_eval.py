@@ -64,6 +64,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
+from app.llm_client import PUBLIC_MESSAGES  # noqa: E402
 from app.schemas import AnswerStatus, GuardrailDecision, Verdict  # noqa: E402
 from eval.common import (  # noqa: E402
     GOLDEN_PATH,
@@ -86,6 +87,13 @@ from eval.common import (  # noqa: E402
 DEFAULT_OUT_DIR = ROOT / "eval"
 MAX_CONSECUTIVE_INFRA_FAILURES = 3
 TOP_N = 10  # depth of the retrieval list saved per question
+
+# Audit errors that mean "the provider failed", not "the answer is unauditable".
+# Keyed by the public message the LLM client puts in the error (raw provider text
+# never reaches here), so a match is exact, not a guess on wording.
+_AUDIT_INFRA_KINDS = {
+    PUBLIC_MESSAGES[kind]: kind for kind in ("quota", "rate_limit", "timeout", "upstream", "auth")
+}
 
 __all__ = ["fact_present", "summarise", "build_report", "detect_refusal"]
 
@@ -455,6 +463,20 @@ def run_one(
             refused, source = detect_refusal(status, response.answer, canned,
                                              audited_claim_count=len(delivered))
             record["refused"], record["refusal_source"] = refused, source
+
+    # An audit that failed because the PROVIDER failed (quota, rate limit, outage)
+    # says nothing about the answer. Keeping it would leave the record "refusal
+    # undetermined" and silently drop it from every paired rate -- and --resume
+    # would never retry it. Mark it as an infrastructure failure instead, so the
+    # circuit breaker sees it and a resumed run re-asks the question.
+    # The message arrives bare (verification_error) or as "LLMError: <message>".
+    audit_kind = next((kind for message, kind in _AUDIT_INFRA_KINDS.items()
+                       if record["audit_error"] and record["audit_error"].endswith(message)),
+                      None)
+    if audit_kind:
+        record["infra_failure"] = True
+        record["infra_reason"] = f"audit_{audit_kind}"
+        return record
 
     # No audit means the zero-claims test above never ran for this answer. ON's
     # pipeline applies that test itself (NO_CLAIMS), so without this flag only ON
