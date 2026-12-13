@@ -184,6 +184,37 @@ facts, so it undercounts Hindi answers (OFF: en 31/38, hinglish 25/37, hi 12/38;
 "adult woman" vs "वयस्क महिला"). Do not report per-language fact accuracy from it
 until Hindi key facts are added.
 
+### 3.4b Repeat run with the claim-splitter fix — `eval/runs/e2e_paper_set_splitfix/`
+
+All 279 questions again, both conditions, 0 infrastructure failures, every OFF answer
+audited (run 9–12 Dec 2026). 50 OFF audits first hit the daily quota; `run_eval.py`
+now marks such audits as infrastructure failures so `--resume` retries them, and they
+were re-run. This is now the headline run in the report and deck; §3.4 is the replicate.
+
+| Question type | n | refused OFF | refused ON | only ON / only OFF | McNemar p |
+|---|---|---|---|---|---|
+| answerable (over-blocking) | 105 | 6 | 11 | 5 / 0 | 0.063 |
+| off_topic | 45 | 45 | 45 | 0 / 0 | 1 |
+| fake_scheme | 45 | 28 | 32 | 4 / 0 | 0.125 |
+| not_indexed | 45 | 42 | 42 | 0 / 0 | 1 |
+| trick_unstated_fact | 39 | 31 | 33 | 2 / 0 | 0.5 |
+| **all unanswerable** | 174 | 146 | 152 | 6 / 0 | **0.031** |
+
+Judge-flagged claims: OFF 21/304, ON 0/247. Cost: 3.16 vs 1.80 calls per question;
+median latency 5.1 s vs 4.5 s, p95 32.8 s vs 9.9 s.
+
+- **Run-to-run noise is a few questions.** OFF, which the fix does not touch, refused
+  146 unanswerable questions here and 141 in §3.4. Read small differences between runs
+  as noise.
+- **The fix cleared its target** (`pa25-hi` now passes; `pa13` passes in all languages).
+- **Over-blocks are still all judge errors.** `pa08-hi`, `pa18-hinglish` and `pa32-hi`
+  repeat from §3.4. New: `pa03-en` (judge rejected the PM-KISAN income-tax exclusion,
+  which the source lists) and `pa14-en` (a 14-claim Ujjwala answer; the judge returned
+  no verdict for 3 claims and rejected the rest — long answers seem to overload it).
+- **9 of the 10 flagged OFF claims on answerable questions are true.** The one real
+  error: "must be on the SECC 2011 list" for Ujjwala (`pa14-hi`), which is one of
+  several qualifying routes.
+
 ## 4. What is still needed, in order
 
 | # | Experiment | Needs | Output |
@@ -192,7 +223,7 @@ until Hindi key facts are added.
 | 2 | ~~End-to-end guardrail OFF vs ON on the paper set~~ **Done** (§3.4): 279/279 paired, ~1.0M tokens over 4 days on two free-tier keys | — | `eval/runs/e2e_paper_set/` |
 | 2b | **New, from §3.4:** a hallucination-prone baseline generator (smaller model, or the grounding prompt removed), run OFF vs ON on the unanswerable questions, so the guardrail has fabrications to catch | LLM key; ~174 questions × 2 | `eval/run_eval.py` with a generator override |
 | 2c | ~~Save per-claim text and verdicts in eval records~~ **Done**: records now carry `draft_claim_details` and `delivered_claim_details` (claim, verdict, cited chunk, note), plus guardrail notes | — | `eval/run_eval.py` |
-| 2d | ~~Claim splitter drops conditions~~ **Fixed** in `CLAIM_SPLITTER_SYSTEM`: a fact and its condition/exception stay one claim. Live check: `pa13` (en/hi/hinglish) and `pa25-hi` now PASS with the condition kept (previously REPAIR / BLOCK). Full 279 set not yet re-run with the fix | LLM key for the re-run | `app/prompts.py` |
+| 2d | ~~Claim splitter drops conditions~~ **Fixed** in `CLAIM_SPLITTER_SYSTEM`: a fact and its condition/exception stay one claim. Live check: `pa13` (en/hi/hinglish) and `pa25-hi` now PASS with the condition kept (previously REPAIR / BLOCK). **Full 279 set re-run: done** (§3.4b) | — | `app/prompts.py`, `eval/runs/e2e_paper_set_splitfix/` |
 | 3 | E9b: LLM judge on the number test — **sample done** (27/27 in-evidence swaps caught); extend to paraphrased claims and the remaining items | LLM key; ~500 judge calls | `eval/run_numeric_judge.py` |
 | 4 | Second-family judge on the same claims (validity: same model drafts and judges) | a second provider's key | judge agreement |
 | 5 | Human labels: ~300 (claim, passage) pairs, 2 annotators, Cohen's κ; LLM judge vs NLI vs similarity vs hybrid | 2 people, ~6 hours each; a multilingual NLI model | RQ4 table |
