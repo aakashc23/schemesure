@@ -95,6 +95,9 @@ def test_fact_present_boundaries_and_normalisation():
     assert fact_present("Three Equal Installments", "paid in three  equal installments")
     assert fact_present("6000", "साल में ₹६००० मिलते हैं")  # Devanagari digits
     assert not fact_present("", "anything")
+    # A dot after a currency abbreviation is not a decimal point.
+    assert fact_present("50,000", "loans up to Rs.50,000/-")
+    assert not fact_present("5000", "rate of 1.5000")
 
 
 def test_meta_compatible():

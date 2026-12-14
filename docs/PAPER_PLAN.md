@@ -182,7 +182,7 @@ guardrail's benefit would show, and should be run as a baseline.
 **Metric caveat.** Key-fact coverage is scored by string match against English key
 facts, so it undercounts Hindi answers (OFF: en 31/38, hinglish 25/37, hi 12/38; e.g.
 "adult woman" vs "वयस्क महिला"). Do not report per-language fact accuracy from it
-until Hindi key facts are added.
+until Hindi key facts are added. *(Resolved in §3.4c: the gap was a scoring artefact.)*
 
 ### 3.4b Repeat run with the claim-splitter fix — `eval/runs/e2e_paper_set_splitfix/`
 
@@ -215,6 +215,47 @@ median latency 5.1 s vs 4.5 s, p95 32.8 s vs 9.9 s.
   error: "must be on the SECC 2011 list" for Ujjwala (`pa14-hi`), which is one of
   several qualifying routes.
 
+### 3.4c Key facts re-scored with Hindi / Hinglish wordings — `facts_rescored.md`
+
+`eval/rescore_facts.py` (0 LLM calls) re-checks each key fact on answered answerable
+questions, also accepting the Hindi, romanised-Hindi and unit variants in
+`eval/key_fact_variants.json`. The variants were written from standard translations
+*before* reading any answer, so they are not tuned to the outputs; a native speaker
+should still check them (item 6). Re-scoring also exposed a matcher bug, now fixed in
+`eval.common.fact_present`: "Rs.50,000" was missed because the dot in "Rs." was read
+as a decimal point.
+
+Splitter-fix run (§3.4b), facts found on answered answerable questions:
+
+| Condition | Language | stored score | English, fixed matcher | with variants | by hand |
+|---|---|---|---|---|---|
+| OFF | en | 31/37 | 32/37 | 33/37 | 35/37 |
+| OFF | hi | 12/37 | 12/37 | 29/37 | 34/37 |
+| OFF | hinglish | 25/37 | 26/37 | 31/37 | 34/37 |
+| ON | en | 30/35 | 31/35 | 31/35 | 33/35 |
+| ON | hi | 12/35 | 12/35 | 27/35 | 32/35 |
+| ON | hinglish | 24/36 | 25/36 | 30/36 | 33/36 |
+
+The first run (§3.4) gives the same picture (OFF hi 12/38 → 29/38 with variants).
+
+- **There is no Hindi accuracy gap.** Hindi coverage went from 32% to 78% with
+  variants, and to 92% by hand, level with English (95%) and Hinglish (92%). The
+  earlier gap came from matching English strings only.
+- **"By hand"**: the same 18 facts stay unmatched in both conditions. 10 are stated in
+  other words (e.g. "न्यूनतम आयु 18 वर्ष और अधिकतम आयु 40 वर्ष", "प्रतिदिन ₹500",
+  "between 15 and 45 years", "SC ya ST category"); they are counted as found in the
+  last column. The 8 real misses, in 7 answers: `pa02-en`/`pa02-hi` give the three
+  instalments but not the ₹2,000 amount; `pa16-hi` gives the number of scholarships
+  instead of the ₹12,000 amount; `pa30-hinglish` says the first-instalment amount is
+  not given; and `pa02-hinglish` (2 facts; retrieved Kisan Credit Card passages),
+  `pa17-hi` and `pa26-en` are partial refusals that the refusal detector does not
+  count as refusals.
+- **The guardrail does not change fact coverage**: ON loses no facts that OFF had on
+  the questions both answered. Its cost on answerable questions is the extra
+  over-blocks in §3.4b, not thinner answers.
+- Per-language fact accuracy can now be reported with the "with variants" column
+  (automatic, reproducible) and the hand column as a check.
+
 ## 4. What is still needed, in order
 
 | # | Experiment | Needs | Output |
@@ -224,6 +265,7 @@ median latency 5.1 s vs 4.5 s, p95 32.8 s vs 9.9 s.
 | 2b | **New, from §3.4:** a hallucination-prone baseline generator (smaller model, or the grounding prompt removed), run OFF vs ON on the unanswerable questions, so the guardrail has fabrications to catch | LLM key; ~174 questions × 2 | `eval/run_eval.py` with a generator override |
 | 2c | ~~Save per-claim text and verdicts in eval records~~ **Done**: records now carry `draft_claim_details` and `delivered_claim_details` (claim, verdict, cited chunk, note), plus guardrail notes | — | `eval/run_eval.py` |
 | 2d | ~~Claim splitter drops conditions~~ **Fixed** in `CLAIM_SPLITTER_SYSTEM`: a fact and its condition/exception stay one claim. Live check: `pa13` (en/hi/hinglish) and `pa25-hi` now PASS with the condition kept (previously REPAIR / BLOCK). **Full 279 set re-run: done** (§3.4b) | — | `app/prompts.py`, `eval/runs/e2e_paper_set_splitfix/` |
+| 2e | ~~Hindi / Hinglish key-fact wordings~~ **Done** (§3.4c): the Hindi fact-coverage gap was a scoring artefact (hi 32% → 92% by hand) | — | `eval/rescore_facts.py`, `eval/key_fact_variants.json` |
 | 3 | E9b: LLM judge on the number test — **sample done** (27/27 in-evidence swaps caught); extend to paraphrased claims and the remaining items | LLM key; ~500 judge calls | `eval/run_numeric_judge.py` |
 | 4 | Second-family judge on the same claims (validity: same model drafts and judges) | a second provider's key | judge agreement |
 | 5 | Human labels: ~300 (claim, passage) pairs, 2 annotators, Cohen's κ; LLM judge vs NLI vs similarity vs hybrid | 2 people, ~6 hours each; a multilingual NLI model | RQ4 table |

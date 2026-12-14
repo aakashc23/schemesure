@@ -203,7 +203,9 @@ def fact_present(fact: str, text: str) -> bool:
         return False
     pattern = re.escape(normalized_fact)
     if normalized_fact[0].isdigit():
-        pattern = r"(?<![\d.])" + pattern
+        # Not preceded by a digit, nor by a decimal point that follows a digit
+        # ("1.5000" is not "5000"). A dot after letters is fine: "Rs.50,000".
+        pattern = r"(?<!\d)(?<!\d\.)" + pattern
     if normalized_fact[-1].isdigit():
         pattern = pattern + r"(?!\d)"
     return re.search(pattern, normalized_text) is not None
