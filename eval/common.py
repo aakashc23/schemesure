@@ -302,7 +302,7 @@ def median(values: list[float]) -> float | None:
 # never merged or resumed into one table.
 META_COMPARE_KEYS = (
     "question_ids", "model", "top_k", "min_score", "block_threshold",
-    "embedding_model", "golden_sha1",
+    "embedding_model", "golden_sha1", "generator",
 )
 
 

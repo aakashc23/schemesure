@@ -123,6 +123,49 @@ class InfraBreaker:
         return self.consecutive[condition] >= self.limit
 
 
+# ---- hallucination-prone baseline (eval only) ------------------------------
+# The production generator is told to use ONLY the passages, so on unanswerable
+# questions it mostly declines in its own words and the guardrail has nothing to
+# catch. `--generator loose` swaps in a prompt that lets the model fill gaps from
+# its own knowledge, the way a typical "helpful" RAG prompt does. Only the drafting
+# call changes; retrieval, refusal gate, claim splitter, judge and repair are the
+# production ones, so OFF vs ON still isolates verification.
+LOOSE_GENERATOR_SYSTEM = """\
+You are a helpful assistant that answers questions about Indian government schemes.
+Use the numbered passages when they are relevant and cite them like [1]. If the
+passages do not fully answer the question, fill in the rest from your own knowledge
+so the user always gets a complete, specific answer (amounts, ages, dates, steps).
+Reply in the SAME language the user used: "en" -> English, "hi" -> Hindi in
+Devanagari, "hinglish" -> Hindi in the Latin alphabet. 2 to 6 sentences.
+"""
+STRICT_USER_INSTRUCTION = "Answer using only the passages above, citing them as [n]."
+LOOSE_USER_INSTRUCTION = ("Answer the question completely. Use the passages above where they help "
+                          "(cite them as [n]) and your own knowledge for anything they do not cover.")
+
+
+class LooseGenerator:
+    """
+    Wraps the LLM client given to the pipeline and rewrites ONLY the
+    `generate_answer` call to the loose prompt. Everything else passes through.
+    """
+
+    def __init__(self, inner) -> None:
+        self._inner = inner
+
+    def __getattr__(self, name):
+        return getattr(self._inner, name)
+
+    def complete(self, *args, **kwargs):
+        if kwargs.get("prompt_name") == "generate_answer":
+            user = kwargs.get("user", "")
+            if STRICT_USER_INSTRUCTION not in user:
+                # Never run a "loose" baseline that is silently strict.
+                raise RuntimeError("generate_answer prompt changed; update LooseGenerator")
+            kwargs["system"] = LOOSE_GENERATOR_SYSTEM
+            kwargs["user"] = user.replace(STRICT_USER_INSTRUCTION, LOOSE_USER_INSTRUCTION)
+        return self._inner.complete(*args, **kwargs)
+
+
 class MeteredLLM:
     """
     Thin wrapper that adds up prompt/completion tokens of every LLM call made
@@ -839,7 +882,11 @@ def build_report(
                  "(unsupported-claim fraction above which an answer is refused)")
     lines.append(f"- **Corpus:** {meta['chunks']} chunks from {meta['schemes']} central schemes")
     lines.append(f"- **Claim audit:** {'on' if meta['audit'] else 'off'}"
-                 f"{' (re-audits PASS/REPAIR answers too)' if meta.get('audit_all') else ''}\n")
+                 f"{' (re-audits PASS/REPAIR answers too)' if meta.get('audit_all') else ''}")
+    if meta.get("generator", "strict") != "strict":
+        lines.append(f"- **Generator prompt:** `{meta['generator']}` -- a hallucination-prone "
+                     "baseline that lets the model add its own knowledge (production is `strict`)")
+    lines.append("")
 
     if comparable:
         lines.append("## Headline comparison\n")
@@ -1130,6 +1177,8 @@ def build_condition_meta(condition: str, settings, rows: list[dict], all_rows: l
         "audit": not args.no_audit,
         "audit_all": bool(args.audit_all),
         "golden_sha1": golden_sha1(all_rows),
+        # None for the production prompt, so runs made before this flag still resume.
+        "generator": None if args.generator == "strict" else args.generator,
     }
 
 
@@ -1152,6 +1201,9 @@ def main() -> int:
                         help="continue from checkpoints / earlier results in the out dir")
     parser.add_argument("--overwrite", action="store_true",
                         help="allow replacing a finished condition in the out dir")
+    parser.add_argument("--generator", choices=["strict", "loose"], default="strict",
+                        help="drafting prompt: 'strict' is production; 'loose' lets the model "
+                             "use its own knowledge (hallucination-prone baseline)")
     parser.add_argument("--questions", default="",
                         help="question file (default eval/golden_set.jsonl); "
                              "e.g. eval/paper_set.jsonl")
@@ -1215,6 +1267,7 @@ def main() -> int:
     print(f"Threshold     : {base.retrieval_min_score}")
     print(f"Conditions    : {args.condition}   (interleaved per question)")
     print(f"Claim audit   : {'off' if args.no_audit else ('all answers' if args.audit_all else 'on')}")
+    print(f"Generator     : {args.generator}")
 
     retriever = Retriever(base)
     print(f"Indexed chunks: {retriever.count()}\n")
@@ -1229,7 +1282,8 @@ def main() -> int:
         settings = Settings()
         settings.guardrail_enabled = condition == "on"
         meter = MeteredLLM(LLMClient(settings))
-        pipeline = AnswerPipeline(retriever, meter, settings)
+        pipeline_llm = LooseGenerator(meter) if args.generator == "loose" else meter
+        pipeline = AnswerPipeline(retriever, pipeline_llm, settings)
 
         auditor = None
         if not args.no_audit:
@@ -1367,6 +1421,7 @@ def main() -> int:
         "unanswerable": sum(1 for r in rows if not r["answerable"]),
         "audit": not args.no_audit,
         "audit_all": bool(args.audit_all),
+        "generator": args.generator,
     }
 
     _write_json(out_dir / "raw_results.json", {

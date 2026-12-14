@@ -504,3 +504,56 @@ def test_readme_table_states_n_and_preliminary_label():
 
 def test_module_exports_shared_fact_matcher():
     assert run_eval.fact_present("6000", "Rs 6,000")
+
+
+# ---- hallucination-prone baseline: --generator loose ------------------------
+
+class RecordingLLM:
+    def __init__(self):
+        self.calls = []
+
+    def complete(self, prompt_name, system, user, **kwargs):
+        self.calls.append((prompt_name, system, user))
+        return SimpleNamespace(text="ok", prompt_tokens=1, completion_tokens=1)
+
+
+def test_loose_generator_rewrites_only_the_drafting_call():
+    from app.prompts import ANSWER_GENERATOR_SYSTEM, ANSWER_GENERATOR_USER
+    from eval.run_eval import LOOSE_GENERATOR_SYSTEM, LOOSE_USER_INSTRUCTION, LooseGenerator
+    inner = RecordingLLM()
+    llm = LooseGenerator(inner)
+    user = ANSWER_GENERATOR_USER.format(evidence="[1] x", question="q", language="en")
+    llm.complete(prompt_name="generate_answer", system=ANSWER_GENERATOR_SYSTEM, user=user)
+    llm.complete(prompt_name="judge_claims", system="JUDGE", user="claims")
+    (name1, sys1, user1), (name2, sys2, user2) = inner.calls
+    assert sys1 == LOOSE_GENERATOR_SYSTEM and LOOSE_USER_INSTRUCTION in user1
+    assert "[1] x" in user1 and "only the passages" not in user1
+    assert (name2, sys2, user2) == ("judge_claims", "JUDGE", "claims")   # untouched
+
+
+def test_loose_generator_refuses_to_run_silently_strict():
+    from eval.run_eval import LooseGenerator
+    llm = LooseGenerator(RecordingLLM())
+    with pytest.raises(RuntimeError):
+        llm.complete(prompt_name="generate_answer", system="s", user="a changed prompt")
+
+
+def test_production_prompt_still_holds_the_instruction_the_baseline_replaces():
+    from app.prompts import ANSWER_GENERATOR_USER
+    from eval.run_eval import STRICT_USER_INSTRUCTION
+    assert STRICT_USER_INSTRUCTION in ANSWER_GENERATOR_USER
+
+
+def test_condition_meta_keeps_old_runs_resumable_and_separates_loose_runs():
+    from eval.common import meta_compatible
+    from eval.run_eval import build_condition_meta
+    settings = SimpleNamespace(llm_model="m", retrieval_top_k=5, retrieval_min_score=0.45,
+                               guardrail_block_threshold=0.5, embedding_model="e")
+    rows = [ROW]
+    strict = build_condition_meta("off", settings, rows, rows,
+                                  SimpleNamespace(no_audit=False, audit_all=False, generator="strict"))
+    loose = build_condition_meta("off", settings, rows, rows,
+                                 SimpleNamespace(no_audit=False, audit_all=False, generator="loose"))
+    old = {k: v for k, v in strict.items() if k != "generator"}   # written before the flag
+    assert strict["generator"] is None and meta_compatible(old, strict) == []
+    assert meta_compatible(strict, loose) == ["generator"]
