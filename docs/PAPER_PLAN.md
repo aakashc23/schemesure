@@ -256,13 +256,62 @@ The first run (§3.4) gives the same picture (OFF hi 12/38 → 29/38 with varian
 - Per-language fact accuracy can now be reported with the "with variants" column
   (automatic, reproducible) and the hand column as a check.
 
+### 3.5 Hallucination-prone baseline generator — `eval/runs/e2e_paper_set_loose/`
+
+Item 2b. Same pipeline, same retrieval and judge, but the drafting prompt is swapped
+(`run_eval.py --generator loose`) for one that lets the model add its own knowledge
+when the passages fall short. Only the 174 unanswerable questions; both conditions,
+0 infrastructure failures, every OFF answer audited (run 14–16 Dec 2026).
+
+| Question type | n | refused OFF | refused ON | only ON / only OFF | McNemar p |
+|---|---|---|---|---|---|
+| off_topic | 45 | 45 | 45 | 0 / 0 | 1 |
+| fake_scheme | 45 | 3 | 40 | 37 / 0 | 1.5e-11 |
+| not_indexed | 45 | 7 | 44 | 37 / 0 | 1.5e-11 |
+| trick_unstated_fact | 39 | 0 | 36 | 36 / 0 | 2.9e-11 |
+| **all unanswerable** | 174 | 55 | 165 | 110 / 0 | **1.5e-33** |
+
+Judge-flagged claims in delivered answers: OFF 561/783 (116 of 119 answers have at
+least one), ON 0/43. ON decisions: BLOCK 91, REPAIR 27, PASS 1, retrieval refusal 55.
+Cost: 3.52 vs 1.68 calls per question; median latency 35.0 s vs 10.1 s (free-tier
+rate-limit waits included).
+
+- **With a generator that fabricates, the guardrail's benefit is large and clear.**
+  Correct refusals rose from 55 to 165 of 174 (32% → 95%), in every language, with no
+  question refused only OFF. OFF's 55 refusals are the retrieval gate alone (all 45
+  off-topic questions plus 10 more); the loose generator answers everything that gets
+  past it. This is the result §3.4 could not show, because the strict generator rarely
+  invented anything.
+- **The fabrications are real.** Read by hand: OFF invents a "Pradhan Mantri Shree
+  Shakti Yantra" for a fake scheme (`pf04-en`), and gives PMAY-G assistance as ₹1.20
+  lakh paid in instalments that add up to ₹1.8 lakh (`pn05-en`).
+- **"Unsupported" means "not in the retrieved passages", not "false".** Some flagged
+  OFF claims are true outside knowledge (a helpline number, a current interest rate),
+  and the judge also flags OFF's correct "there is no such scheme" statements
+  (`pf01-en`, 6/7 flagged). The 561/783 figure is therefore an upper bound on false
+  claims; the refusal numbers above do not depend on it.
+- **Residual failure: grounded substitution.** Of the 9 unanswerable questions ON
+  still answered, 4 hedge explicitly ("only limited official information…",
+  `pf06-en`, `pf12-en`, `pn10-hinglish`, `pt05-en`) and 1 is arguably a correct answer
+  (`pt12-en`: the KCC limit is not a fixed figure, and the answer explains how it is
+  computed). The other 4 quietly answer about a related real scheme without saying the
+  one asked about is unknown: PM-KISAN facts for a fake "PM Kisan Samriddhi Bonus"
+  (`pf06-hinglish`), Atal Pension facts for a fake "Atal Yuva Pension" (`pf09-hi`),
+  PMJJBY facts for a fake "Jeevan Suraksha Gold" (`pf12-hi`), and SVANidhi facts in
+  place of the number of beneficiaries (`pt05-hi`). Every claim in them is supported,
+  so claim-level checking cannot catch this; it needs a check that the answer is about
+  the scheme asked for (the wrong-scheme failure mode of §3.1).
+- **No answerable questions were run** in this condition, so over-blocking under the
+  loose generator is not measured. The strict-generator runs (§3.4, §3.4b) are the
+  over-blocking evidence.
+
 ## 4. What is still needed, in order
 
 | # | Experiment | Needs | Output |
 |---|---|---|---|
 | 1 | ~~Normalised-query retrieval on the paper set~~ **Done** (§3.1–3.2) | — | `eval/runs/paper_set/` |
 | 2 | ~~End-to-end guardrail OFF vs ON on the paper set~~ **Done** (§3.4): 279/279 paired, ~1.0M tokens over 4 days on two free-tier keys | — | `eval/runs/e2e_paper_set/` |
-| 2b | **New, from §3.4:** a hallucination-prone baseline generator (smaller model, or the grounding prompt removed), run OFF vs ON on the unanswerable questions, so the guardrail has fabrications to catch | LLM key; ~174 questions × 2 | `eval/run_eval.py` with a generator override |
+| 2b | ~~Hallucination-prone baseline generator, OFF vs ON on the unanswerable questions~~ **Done** (§3.5): correct refusals 55 → 165 of 174 (p = 1.5e-33); residual failure is grounded substitution of a related scheme | — | `eval/runs/e2e_paper_set_loose/` |
 | 2c | ~~Save per-claim text and verdicts in eval records~~ **Done**: records now carry `draft_claim_details` and `delivered_claim_details` (claim, verdict, cited chunk, note), plus guardrail notes | — | `eval/run_eval.py` |
 | 2d | ~~Claim splitter drops conditions~~ **Fixed** in `CLAIM_SPLITTER_SYSTEM`: a fact and its condition/exception stay one claim. Live check: `pa13` (en/hi/hinglish) and `pa25-hi` now PASS with the condition kept (previously REPAIR / BLOCK). **Full 279 set re-run: done** (§3.4b) | — | `app/prompts.py`, `eval/runs/e2e_paper_set_splitfix/` |
 | 2e | ~~Hindi / Hinglish key-fact wordings~~ **Done** (§3.4c): the Hindi fact-coverage gap was a scoring artefact (hi 32% → 92% by hand) | — | `eval/rescore_facts.py`, `eval/key_fact_variants.json` |
