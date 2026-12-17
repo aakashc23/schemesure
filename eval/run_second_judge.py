@@ -66,35 +66,47 @@ class RoomyJudge:
         )
 
 
-def load_units(run_names, seed: int) -> list[dict]:
-    """One unit per audited OFF answer: its claims, first verdicts and evidence ids."""
+def _unit(run: str, condition: str, record: dict, top_k: int) -> dict:
+    details = record["delivered_claim_details"]
+    return {
+        "run": run,
+        "condition": condition,
+        "id": record["id"],
+        "language": record["language"],
+        "category": record.get("category"),
+        "answerable": bool(record.get("answerable")),
+        "evidence_ids": [c["chunk_id"] for c in record["retrieval_ranked"][:top_k]],
+        "claims": [d["claim"] for d in details],
+        "first_verdicts": [d["verdict"] for d in details],
+    }
+
+
+def load_units(run_names, seed: int, conditions=("off",)) -> list[dict]:
+    """
+    One unit per delivered answer with claim verdicts: its claims, first verdicts
+    and evidence ids. OFF answers carry the production judge's audit; ON answers
+    carry the pipeline's own verdicts on what it delivered (all SUPPORTED), so for
+    ON the second judge is an independent audit of what users would see.
+    """
     units: list[dict] = []
     for run in run_names:
         data = json.loads((ROOT / "eval" / "runs" / run / "raw_results.json").read_text(encoding="utf-8"))
         top_k = data["meta"]["top_k"]
-        batch = []
-        for record in data["records"]["off"]:
-            details = record.get("delivered_claim_details") or []
-            if not details or record.get("infra_failure"):
-                continue
-            batch.append({
-                "run": run,
-                "id": record["id"],
-                "language": record["language"],
-                "category": record.get("category"),
-                "answerable": bool(record.get("answerable")),
-                "evidence_ids": [c["chunk_id"] for c in record["retrieval_ranked"][:top_k]],
-                "claims": [d["claim"] for d in details],
-                "first_verdicts": [d["verdict"] for d in details],
-            })
-        batch.sort(key=lambda u: u["id"])
-        random.Random(seed).shuffle(batch)
-        units.extend(batch)
+        for condition in conditions:
+            batch = [_unit(run, condition, record, top_k) for record in data["records"][condition]
+                     if record.get("delivered_claim_details") and not record.get("infra_failure")]
+            batch.sort(key=lambda u: u["id"])
+            random.Random(seed).shuffle(batch)
+            units.extend(batch)
     return units
 
 
 def unit_key(unit: dict) -> str:
-    return f"{unit['run']}|{unit['id']}"
+    """OFF keys stay "run|id" so checkpoints written before ON existed still resume."""
+    condition = unit.get("condition", "off")
+    if condition == "off":
+        return f"{unit['run']}|{unit['id']}"
+    return f"{unit['run']}|{condition}|{unit['id']}"
 
 
 def cohen_kappa(pairs: list[tuple[bool, bool]]) -> float | None:
@@ -119,6 +131,7 @@ def claim_pairs(rows: list[dict]) -> list[dict]:
             continue
         for claim, first, second in zip(row["claims"], row["first_verdicts"], row["second_verdicts"]):
             out.append({**{k: row[k] for k in ("run", "id", "language", "category", "answerable")},
+                        "condition": row.get("condition", "off"),
                         "claim": claim, "first_flag": first != "SUPPORTED",
                         "second_flag": second != "SUPPORTED"})
     return out
@@ -137,18 +150,21 @@ def _agreement_row(label: str, pairs: list[dict]) -> str:
 
 
 def build_report(rows: list[dict], meta: dict) -> str:
-    pairs = claim_pairs(rows)
+    all_pairs = claim_pairs(rows)
+    pairs = [p for p in all_pairs if p["condition"] == "off"]
+    on_pairs = [p for p in all_pairs if p["condition"] == "on"]
     errors = [r for r in rows if r.get("error")]
     out = [
         "# Second-family judge agreement\n",
         f"- **Date:** {meta['date']}  ·  **first judge:** `{meta['first_model']}` (production)  ·  "
         f"**second judge:** `{meta['second_model']}`  ·  **seed:** {meta['seed']}",
-        f"- **Re-judged:** {len(rows) - len(errors)} plain-RAG answers, {len(pairs)} claims "
+        f"- **Re-judged:** {len(rows) - len(errors)} answers: {len(pairs)} claims in plain-RAG "
+        f"(guardrail OFF) answers, {len(on_pairs)} in answers delivered with the guardrail ON "
         f"(answers whose second judgement failed: {len(errors)})",
         "- Same claims, same top-k evidence, same judge prompt and code "
         "(`core.guardrail.judge_claims`); only the model differs. A claim is *flagged* when "
         "its verdict is NOT_SUPPORTED (including a missing verdict or a fake citation).\n",
-        "## Agreement\n",
+        "## Agreement on plain-RAG (guardrail OFF) answers\n",
         "| Subset | Claims | both: supported | both: flagged | flagged by first only "
         "| flagged by second only | agreement (95% CI) | Cohen's κ |",
         "|---|---|---|---|---|---|---|---|",
@@ -168,6 +184,33 @@ def build_report(rows: list[dict], meta: dict) -> str:
         if sub:
             out.append(_agreement_row(f"language: {lang}", sub))
     out.append("")
+
+    if on_pairs:
+        out.append("## Independent audit of answers delivered with the guardrail ON\n")
+        out.append("The pipeline delivers only claims its own judge supported, so its "
+                   "\"0 unsupported\" is the judge grading itself. Here the second judge re-checks "
+                   "those delivered claims against the same evidence.\n")
+        out.append("| Subset | Answers | Claims | flagged by second judge | answers with any flag |")
+        out.append("|---|---|---|---|---|")
+        subsets = [("**all**", on_pairs)] + [
+            (f"`{run}`", [p for p in on_pairs if p["run"] == run]) for run in meta["runs"]]
+        for label, sub in subsets:
+            if not sub:
+                continue
+            answers = {(p["run"], p["id"]) for p in sub}
+            flagged_answers = {(p["run"], p["id"]) for p in sub if p["second_flag"]}
+            out.append(f"| {label} | {len(answers)} | {len(sub)} "
+                       f"| {sum(p['second_flag'] for p in sub)}/{len(sub)} "
+                       f"({fmt_interval(sum(p['second_flag'] for p in sub), len(sub))}) "
+                       f"| {len(flagged_answers)} |")
+        out.append("")
+        out.append("Delivered claims the second judge flagged:\n")
+        for p in [p for p in on_pairs if p["second_flag"]]:
+            out.append(f"- `{p['id']}` ({p['run']}, {'answerable' if p['answerable'] else p['category']}): "
+                       f"*{p['claim'][:200]}*")
+        if not any(p["second_flag"] for p in on_pairs):
+            out.append("- none")
+        out.append("")
 
     out.append("## Claims on answerable questions that the first judge flagged\n")
     out.append("The cases where a judge error costs a correct answer. The second judge's verdict "
@@ -192,6 +235,8 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Second-family judge agreement.")
     parser.add_argument("--runs", default=",".join(DEFAULT_RUNS))
     parser.add_argument("--model", default=DEFAULT_MODEL)
+    parser.add_argument("--conditions", default="off,on",
+                        help="which answers to re-judge: off (audited plain RAG), on (delivered)")
     parser.add_argument("--max-tokens", type=int, default=180000,
                         help="stop after this many tokens in THIS run (quota guard)")
     parser.add_argument("--delay", type=float, default=2.0, help="seconds between calls")
@@ -234,7 +279,8 @@ def main(argv: list[str] | None = None) -> int:
                 **{k: m.get(k, "") for k in ChunkMetadata.model_fields}))
 
         judge_llm = RoomyJudge(LLMClient(settings))
-        todo = [u for u in load_units(runs, args.seed) if unit_key(u) not in done]
+        conditions = tuple(c.strip() for c in args.conditions.split(",") if c.strip())
+        todo = [u for u in load_units(runs, args.seed, conditions) if unit_key(u) not in done]
         print(f"{len(done)} answers already judged, {len(todo)} to go, model {args.model}, "
               f"token budget {args.max_tokens}")
         used = 0
@@ -265,7 +311,7 @@ def main(argv: list[str] | None = None) -> int:
                 if n % 20 == 0:
                     print(f"  {len(done)} answers judged, {used} tokens this run")
                 time.sleep(args.delay)
-        remaining = len([u for u in load_units(runs, args.seed) if unit_key(u) not in done])
+        remaining = len([u for u in load_units(runs, args.seed, conditions) if unit_key(u) not in done])
         if remaining == 0 and exit_code == 0:
             print("FINISHED: every answer judged.")
         elif exit_code == 0:

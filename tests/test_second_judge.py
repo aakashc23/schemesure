@@ -94,3 +94,28 @@ def test_report_only_writes_report(tmp_path):
         "\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8")
     assert main(["--report-only", "--out-dir", str(tmp_path), "--runs", "r1"]) == 0
     assert "| **all** | 1 | 1 | 0 | 0 | 0 |" in (tmp_path / "report.md").read_text(encoding="utf-8")
+
+
+def test_on_units_have_their_own_keys_and_report_section(tmp_path, monkeypatch):
+    import eval.run_second_judge as mod
+
+    run_dir = tmp_path / "eval" / "runs" / "runA"
+    run_dir.mkdir(parents=True)
+    ranked = [{"chunk_id": f"c{i}"} for i in range(5)]
+    rec = {"id": "a", "language": "en", "answerable": True, "retrieval_ranked": ranked,
+           "delivered_claim_details": [{"claim": "x", "verdict": "SUPPORTED"}]}
+    data = {"meta": {"top_k": 5}, "records": {"off": [rec], "on": [rec]}}
+    (run_dir / "raw_results.json").write_text(json.dumps(data), encoding="utf-8")
+    monkeypatch.setattr(mod, "ROOT", tmp_path)
+    units = load_units(["runA"], seed=0, conditions=("off", "on"))
+    # OFF keeps the old key so earlier checkpoints still resume; ON gets its own.
+    assert [unit_key(u) for u in units] == ["runA|a", "runA|on|a"]
+
+    off_row = {**units[0], "second_verdicts": ["SUPPORTED"]}
+    on_row = {**units[1], "second_verdicts": ["NOT_SUPPORTED"]}
+    report = build_report([off_row, on_row], {"date": "d", "first_model": "a", "second_model": "b",
+                                              "seed": 0, "runs": ["runA"]})
+    assert "| **all** | 1 | 1 | 0 | 0 | 0 |" in report  # agreement table: OFF only
+    assert "Independent audit of answers delivered with the guardrail ON" in report
+    assert "| **all** | 1 | 1 | 1/1" in report
+    assert "`a` (runA, answerable): *x*" in report
