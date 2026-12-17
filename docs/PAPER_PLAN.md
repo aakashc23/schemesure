@@ -305,6 +305,50 @@ rate-limit waits included).
   loose generator is not measured. The strict-generator runs (§3.4, §3.4b) are the
   over-blocking evidence.
 
+### 3.6 Second-family judge — `eval/runs/second_judge/report.md`
+
+Item 4. `eval/run_second_judge.py` re-judges the same claims against the same top-5
+evidence with `openai/gpt-oss-120b`, through the production judge code and prompt; only
+the model (and its output budget, since it reasons first) changes. 371 answers, 0
+failures (16–17 Dec 2026).
+
+**Agreement on plain-RAG (OFF) claims**, first judge = production Qwen:
+
+| Subset | Claims | agree | Cohen's κ | flagged by Qwen only | by gpt-oss only |
+|---|---|---|---|---|---|
+| all | 1087 | 94.1% | 0.88 | 18 | 46 |
+| strict generator (§3.4b) | 304 | 92.8% | 0.50 | 8 | 14 |
+| fact-inventing generator (§3.5) | 783 | 94.6% | 0.86 | 10 | 32 |
+| en / hi / hinglish | 386 / 342 / 359 | 94.3 / 91.5 / 96.4% | 0.89 / 0.83 / 0.93 | | |
+
+- **The two families agree well where it matters most.** On the fact-inventing run
+  κ = 0.86, and gpt-oss flags slightly *more* claims than Qwen (583 vs 561 of 783), so
+  §3.5's result does not depend on Qwen judging itself. Agreement is lowest on the
+  strict run (κ = 0.50), where flags are rare and borderline, and in Hindi (0.83).
+- **Qwen's wrong flags are partly model-specific.** Of the 10 claims Qwen flagged on
+  answerable questions (§3.4b; 9 true by hand, 1 real error), gpt-oss supported 4, all
+  true, including the claims behind two guardrail-only over-blocks (`pa03-en`, PM-KISAN
+  income-tax exclusion; `pa32-hi`, PMKVY ages 15–45) and two of `pa14-en`'s. It flagged
+  the real error (`pa14-hi`, "must be on the SECC 2011 list") and 5 true claims. Two of
+  those 5 (`pa08-hi`) name the scheme "PMSSY": the claim splitter mistranslated PMSBY
+  while turning the Hindi answer into English claims, so rejecting them is reasonable and
+  the error is the splitter's, not the judge's.
+- **Independent audit of what the guardrail delivered (ON).** The ON pipeline shows only
+  claims its own judge supported, so "0 unsupported" was self-graded. gpt-oss flagged
+  12 of those 290 delivered claims (4.1%, in 11 of 125 answers). By hand: 6 are
+  statements that the documents do not contain something ("the provided passages do not
+  contain information about the Atal Yuva Pension Scheme"), which a judge cannot find
+  support for; the other 6 are true per the source files (PMAY-U MIG-2 income
+  ₹12,00,001–18,00,000, `pa29-hi`/`pa29-hinglish`; PMSBY ₹2 lakh on death, `pa07-en`; the
+  KCC limit formula, `pt12-en`; a coverage-period line that the PMSBY source text
+  itself contains). **No delivered claim was found to be an unsupported scheme fact.**
+  This checks only what gpt-oss flagged; claims both judges passed were not read.
+- **Implication.** A second judge from another family is a cheap validity check
+  (~1,200 tokens per answer) and would have rescued some over-blocks, but both families
+  also share errors (5 true claims flagged by both), so it does not replace human labels
+  (item 5). A two-judge rule ("block only if both flag") is worth testing on the human
+  labels.
+
 ## 4. What is still needed, in order
 
 | # | Experiment | Needs | Output |
@@ -316,7 +360,7 @@ rate-limit waits included).
 | 2d | ~~Claim splitter drops conditions~~ **Fixed** in `CLAIM_SPLITTER_SYSTEM`: a fact and its condition/exception stay one claim. Live check: `pa13` (en/hi/hinglish) and `pa25-hi` now PASS with the condition kept (previously REPAIR / BLOCK). **Full 279 set re-run: done** (§3.4b) | — | `app/prompts.py`, `eval/runs/e2e_paper_set_splitfix/` |
 | 2e | ~~Hindi / Hinglish key-fact wordings~~ **Done** (§3.4c): the Hindi fact-coverage gap was a scoring artefact (hi 32% → 92% by hand) | — | `eval/rescore_facts.py`, `eval/key_fact_variants.json` |
 | 3 | E9b: LLM judge on the number test — **sample done** (27/27 in-evidence swaps caught); extend to paraphrased claims and the remaining items | LLM key; ~500 judge calls | `eval/run_numeric_judge.py` |
-| 4 | Second-family judge on the same claims (validity: same model drafts and judges) | a second provider's key | judge agreement |
+| 4 | ~~Second-family judge on the same claims~~ **Done** (§3.6): 94.1% agreement, κ 0.88 on 1,087 OFF claims; independent audit of ON finds no unsupported scheme fact among 290 delivered claims | — | `eval/run_second_judge.py`, `eval/runs/second_judge/` |
 | 5 | Human labels: ~300 (claim, passage) pairs, 2 annotators, Cohen's κ; LLM judge vs NLI vs similarity vs hybrid | 2 people, ~6 hours each; a multilingual NLI model | RQ4 table |
 | 6 | Native-speaker review of the Hindi and Hinglish questions | 1 Hindi speaker, ~2 hours | fixes to `build_paper_set.py` |
 
