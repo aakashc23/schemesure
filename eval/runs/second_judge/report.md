@@ -1,22 +1,22 @@
 # Second-family judge agreement
 
-- **Date:** 2026-12-16  ·  **first judge:** `qwen/qwen3.8-27b` (production)  ·  **second judge:** `openai/gpt-oss-120b`  ·  **seed:** 0
-- **Re-judged:** 201 plain-RAG answers, 814 claims (answers whose second judgement failed: 0)
+- **Date:** 2026-12-17  ·  **first judge:** `qwen/qwen3.8-27b` (production)  ·  **second judge:** `openai/gpt-oss-120b`  ·  **seed:** 0
+- **Re-judged:** 246 plain-RAG answers, 1087 claims (answers whose second judgement failed: 0)
 - Same claims, same top-k evidence, same judge prompt and code (`core.guardrail.judge_claims`); only the model differs. A claim is *flagged* when its verdict is NOT_SUPPORTED (including a missing verdict or a fake citation).
 
 ## Agreement
 
 | Subset | Claims | both: supported | both: flagged | flagged by first only | flagged by second only | agreement (95% CI) | Cohen's κ |
 |---|---|---|---|---|---|---|---|
-| **all** | 814 | 404 | 366 | 14 | 30 | 94.6% [92.8-95.9] | 0.89 |
+| **all** | 1087 | 459 | 564 | 18 | 46 | 94.1% [92.6-95.4] | 0.88 |
 | `e2e_paper_set_splitfix` | 304 | 269 | 13 | 8 | 14 | 92.8% [89.3-95.2] | 0.50 |
 | `e2e_paper_set_splitfix`, answerable | 213 | 200 | 6 | 4 | 3 | 96.7% [93.4-98.4] | 0.61 |
 | `e2e_paper_set_splitfix`, unanswerable | 91 | 69 | 7 | 4 | 11 | 83.5% [74.6-89.7] | 0.39 |
-| `e2e_paper_set_loose` | 510 | 135 | 353 | 6 | 16 | 95.7% [93.6-97.1] | 0.89 |
-| `e2e_paper_set_loose`, unanswerable | 510 | 135 | 353 | 6 | 16 | 95.7% [93.6-97.1] | 0.89 |
-| language: en | 293 | 156 | 123 | 5 | 9 | 95.2% [92.1-97.1] | 0.90 |
-| language: hi | 261 | 116 | 124 | 7 | 14 | 92.0% [88.0-94.7] | 0.84 |
-| language: hinglish | 260 | 132 | 119 | 2 | 7 | 96.5% [93.6-98.2] | 0.93 |
+| `e2e_paper_set_loose` | 783 | 190 | 551 | 10 | 32 | 94.6% [92.8-96.0] | 0.86 |
+| `e2e_paper_set_loose`, unanswerable | 783 | 190 | 551 | 10 | 32 | 94.6% [92.8-96.0] | 0.86 |
+| language: en | 386 | 180 | 184 | 6 | 16 | 94.3% [91.5-96.2] | 0.89 |
+| language: hi | 342 | 129 | 184 | 8 | 21 | 91.5% [88.1-94.0] | 0.83 |
+| language: hinglish | 359 | 150 | 196 | 4 | 9 | 96.4% [93.9-97.9] | 0.93 |
 
 ## Claims on answerable questions that the first judge flagged
 
