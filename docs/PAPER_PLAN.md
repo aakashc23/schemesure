@@ -101,19 +101,42 @@ exact on what it can see and blind by construction to swaps within the evidence.
 That case is left to the LLM judge.
 
 **E9b — the LLM judge on the same items** (`eval/runs/numeric_perturbation/judge_results.md`;
-seeded random sample of 28 sentences, sized to the day's quota, one claim per call):
+all 553 items, one claim per call with that item's own evidence, production judge code;
+finished 19 Dec 2026):
 
 | Item type | n | LLM judge flags | number rule flags |
 |---|---|---|---|
-| correct sentence | 28 | 1 (3.6%) — a garbled table fragment | 0 |
-| wrong number present elsewhere in evidence | 27 | **27 (100%)** | 0 |
+| correct sentence, original | 106 | 1 (0.9%) — a garbled table fragment | 0 |
+| correct sentence, reformatted | 237 | **69 (29.1%)** | 0 |
+| wrong number, absent from evidence | 106 | 106 (100%) | 106 (100%) |
+| wrong number, present elsewhere in evidence | 104 | **104 (100%)** | 0 |
 
-The two checks are complementary: the rule covers every number absent from the
-evidence at zero false alarms; the judge covered every in-evidence swap in this
-sample. Caveats: each test claim is the source sentence with one number changed,
-which is easier than a paraphrased claim; a few swaps are implausible ("2500000%")
-and the generator garbled two units; n is small. Remaining items can be judged
-later with `--resume`-style re-runs of `eval/run_numeric_judge.py`.
+Reformatted items by kind (judge false alarms):
+
+| Reformat | all items | excluding malformed items |
+|---|---|---|
+| Devanagari digits (६००० for 6000) | 58/106 (54.7%) | **42/89 (47.2%)** |
+| Indian grouping / lakh wording | 11/131 (8.4%) | 4/120 (3.3%) |
+| total | 69/237 (29.1%) | 46/209 (22.0%) |
+
+- **The two checks are complementary, in both directions.** The rule catches every
+  number absent from the evidence and never misreads a format; the judge catches every
+  in-evidence swap but rejects almost half of correct sentences written with Devanagari
+  digits. Together ("either flags") they catch 100% of wrong numbers; the judge's
+  format false alarms are the cost.
+- **Practical fix:** normalise Devanagari digits to ASCII in claims and evidence before
+  the judge call, as the rule already does. Not yet implemented; none of the 78 Hindi
+  answers delivered in §3.4b (41 OFF, 37 ON) contains a Devanagari digit, so the
+  end-to-end results are not affected by this weakness.
+- **Known item-builder bug (do not cite the raw 29.1% alone).** 28 of the 237
+  reformatted items are malformed or unnatural, and the judge rejects 23 of them:
+  lakh→digits conversion leaves the plural "s" ("Rs. २०००००s", "₹ 25,00,000s"), toll-free
+  numbers get Indian grouping ("1,80,01,11,979") or Devanagari digits, and ordinals become
+  "१०th". The rule-only results (E9) are unaffected, since the rule normalises them. The
+  items were not regenerated, to keep E9 and E9b on the same set; fix
+  `eval/run_numeric_perturbation.py` before any re-run.
+- Caveats as before: each test claim is the source sentence with one number changed,
+  which is easier than a paraphrase, and a few swaps are implausible ("2500000%").
 
 ### 3.4 End-to-end, guardrail OFF vs ON — `eval/runs/e2e_paper_set/`
 
@@ -359,12 +382,12 @@ failures (16–17 Dec 2026).
 | 2c | ~~Save per-claim text and verdicts in eval records~~ **Done**: records now carry `draft_claim_details` and `delivered_claim_details` (claim, verdict, cited chunk, note), plus guardrail notes | — | `eval/run_eval.py` |
 | 2d | ~~Claim splitter drops conditions~~ **Fixed** in `CLAIM_SPLITTER_SYSTEM`: a fact and its condition/exception stay one claim. Live check: `pa13` (en/hi/hinglish) and `pa25-hi` now PASS with the condition kept (previously REPAIR / BLOCK). **Full 279 set re-run: done** (§3.4b) | — | `app/prompts.py`, `eval/runs/e2e_paper_set_splitfix/` |
 | 2e | ~~Hindi / Hinglish key-fact wordings~~ **Done** (§3.4c): the Hindi fact-coverage gap was a scoring artefact (hi 32% → 92% by hand) | — | `eval/rescore_facts.py`, `eval/key_fact_variants.json` |
-| 3 | E9b: LLM judge on the number test — **sample done** (27/27 in-evidence swaps caught); extend to paraphrased claims and the remaining items | LLM key; ~500 judge calls | `eval/run_numeric_judge.py` |
+| 3 | ~~E9b: LLM judge on the number test, all items~~ **Done** (§3.3): 104/104 in-evidence swaps caught; 47% false alarms on Devanagari digits. Paraphrased claims still open | — | `eval/runs/numeric_perturbation/judge_results.md` |
 | 4 | ~~Second-family judge on the same claims~~ **Done** (§3.6): 94.1% agreement, κ 0.88 on 1,087 OFF claims; independent audit of ON finds no unsupported scheme fact among 290 delivered claims | — | `eval/run_second_judge.py`, `eval/runs/second_judge/` |
 | 5 | Human labels: ~300 (claim, passage) pairs, 2 annotators, Cohen's κ; LLM judge vs NLI vs similarity vs hybrid | 2 people, ~6 hours each; a multilingual NLI model | RQ4 table |
 | 6 | Native-speaker review of the Hindi and Hinglish questions | 1 Hindi speaker, ~2 hours | fixes to `build_paper_set.py` |
 
-Items 1–3 are done (3 as a sample). After §3.4, the order changes: **5 (human labels)
+Items 1–4 are done. After §3.4, the order changes: **5 (human labels)
 and 4 (second judge) are now the core of the paper**, since the main measured effect
 of the guardrail is judge error; 2c is a prerequisite for 5, and 2b decides whether
 the guardrail's benefit can be shown at all. Item 6 is still required before
