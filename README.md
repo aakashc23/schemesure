@@ -217,9 +217,98 @@ a numeric field.
 
 ## Evaluation
 
-Golden-set questions run twice — guardrail **off** (plain RAG) and **on** — with
-identical retrieval, model and prompts, on all 50 questions (paired; 0 infrastructure
-failures). Full method and per-category tables: **[`eval/results.md`](eval/results.md)**.
+Every number below comes from a file in [`eval/runs/`](eval/runs/). The full analysis,
+with every caveat, is in [`docs/PAPER_PLAN.md`](docs/PAPER_PLAN.md) §3.
+
+### The main benchmark: 279 translation-paired questions
+
+93 question concepts × English / Hindi / Hinglish (`scripts/build_paper_set.py`):
+105 answerable, 174 unanswerable in four failure modes. Every key fact and every
+"the source does not say this" label is machine-checked against the official text.
+Each question runs twice, guardrail **off** (plain RAG) and **on**, with the same
+retrieval, model and prompts; pairs are compared with McNemar's test.
+
+**1. With the production generator** (`eval/runs/e2e_paper_set_splitfix/`; 279/279
+paired, 0 infrastructure failures):
+
+| Question type | n | refused OFF | refused ON | McNemar p |
+|---|---|---|---|---|
+| Answerable (over-blocking) | 105 | 6 | 11 | 0.063 |
+| Off-topic | 45 | 45 | 45 | 1 |
+| Fake scheme | 45 | 28 | 32 | 0.125 |
+| Real scheme, not indexed | 45 | 42 | 42 | 1 |
+| Fact the source never states | 39 | 31 | 33 | 0.5 |
+| **All unanswerable** | 174 | **146** | **152** | **0.031** |
+
+Cost: 1.80 → 3.16 LLM calls per question. A first run before a claim-splitter fix
+(`eval/runs/e2e_paper_set/`) gave 141 → 153 of 174 (p = 0.002).
+
+> **Read before quoting.** The production generator (temperature 0, strict grounding
+> prompt) almost never invented facts. Every unanswerable question it "answered"
+> opened with an explicit decline. So the guardrail mostly turned
+> decline-plus-redirect into a clean refusal. It was not catching fabrications. Of the
+> 10 claims the judge flagged in plain-RAG answers to answerable questions, 9 are true.
+> The 5 extra over-blocks are all judge errors, mostly on Hindi.
+
+**2. With a generator that is allowed to invent** (`eval/runs/e2e_paper_set_loose/`;
+the same pipeline, but the drafting prompt lets the model add its own knowledge; 174
+unanswerable questions):
+
+| | Guardrail OFF | Guardrail ON |
+|---|---|---|
+| Correct refusals | 55 / 174 (32%) | **165 / 174 (95%)**, McNemar p = 1.5e-33 |
+| Judge-flagged claims in delivered answers | 561 / 783 | 0 / 43 |
+| LLM calls per question | 1.68 | 3.52 |
+
+This is the case the guardrail exists for. Without it, the model invented a
+"Pradhan Mantri Shree Shakti Yantra" and gave PMAY-G instalments that don't add up.
+With it, 110 more questions were refused and none was refused only OFF. **Residual
+failure:** 4 of the 9 questions ON still answered quietly substitute a related real
+scheme (PM-KISAN facts for a fake "PM Kisan Samriddhi Bonus"). Every claim in them is
+supported, so claim-level checking can't catch it.
+
+**3. Is the judge just grading itself?** (`eval/runs/second_judge/`) A judge from
+another model family (`openai/gpt-oss-120b`, same prompt and code) re-judged 1,087
+plain-RAG claims. It agreed on **94.1% (Cohen's κ 0.88)**, κ 0.86 on the invented-facts
+run, where it flagged slightly *more* than the production judge. It also audited the
+290 claims the guardrail actually delivered. It flagged 12. Read by hand, 6 are "the
+documents don't cover X" statements and 6 are true. **No delivered claim was an
+unsupported scheme fact.** It also rescued 4 of the production judge's wrong flags,
+so the two judges' errors are partly independent.
+
+**4. Wrong numbers** (`eval/runs/numeric_perturbation/`; 553 items from 106 numeric
+source sentences):
+
+| Item | n | Python number rule | LLM judge | Embedding similarity |
+|---|---|---|---|---|
+| Wrong number, absent from evidence | 106 | **100%** | **100%** | 5.7% |
+| Wrong number, present elsewhere in evidence | 104 | 0% (blind by design) | **100%** | 1.0% |
+| Correct, reformatted (false alarms) | 237 | **0%** | 29.1% | 4.6% |
+
+The two checks complement each other. Together they catch every wrong number. The
+judge's cost is false alarms on Devanagari digits (६००० for 6000): 47% on clean items.
+None of the 78 Hindi answers delivered end-to-end used Devanagari digits.
+
+**5. Languages.** Translating the query to English before retrieval closes the Hindi
+gap: raw Hindi Recall@1 is 60.0% vs 82.9% English (p = 0.008). Translated it is
+82.9% Hindi vs 80.0% English, with 0/105 answerable questions over-blocked in any
+language. An apparent Hindi fact-accuracy gap (32% vs 84%) was a scoring artefact of
+matching English strings. With Hindi wordings ([`eval/rescore_facts.py`](eval/rescore_facts.py))
+it is 78%, and 92% by hand, level with English (95%).
+
+**6. What the retrieval threshold can and cannot do.** Similarity separates off-topic
+questions perfectly (AUROC 1.000, 45/45 refused). It barely separates fake schemes
+(0.766, 3/45 refused), unindexed schemes (0.855, 7/45) or unstated facts (0.666, 0/39).
+Those questions retrieve confident evidence about the wrong scheme. This is why the
+claim check exists.
+
+**Not yet done (needs people):** human labels of ~300 claim–passage pairs to
+validate the judges, and a native-speaker review of the Hindi and Hinglish questions.
+
+### The first evaluation: 50 questions
+
+The original golden set, run guardrail off and on, paired, 0 infrastructure failures.
+Full method and per-category tables: **[`eval/results.md`](eval/results.md)**.
 
 <!--EVAL_TABLE_START-->
 | Metric | Guardrail OFF | Guardrail ON | Change |
@@ -287,7 +376,7 @@ A single averaged "refusal rate" would hide the only interesting part.
 | Rules | Plain Python + JSON per scheme | Auditable, exact, testable |
 | UI | Streamlit over HTTP | No business logic in the frontend |
 | Monitoring | SQLite (`llm_calls.db`) | Every call logged; `/metrics` reads real measurements |
-| Tests | pytest — **592 tests, no network calls** | LLM always mocked; retrieval is real |
+| Tests | pytest — **619 tests, no network calls** | LLM always mocked; retrieval is real |
 | Container | Docker (`Dockerfile` + `start.sh`) | Two processes, one port; index built at build time |
 | Live host | Streamlit Community Cloud | Free, and redeploys on every push to `main` |
 | CI | GitHub Actions | Validate data → build index → tests → secret scan; in parallel, Docker build + smoke test |
@@ -396,7 +485,7 @@ The UI is at `http://localhost:8501`, the API docs at `http://localhost:8000/doc
 Useful commands:
 
 ```bash
-python -m pytest -q                                  # 592 tests, no API key needed
+python -m pytest -q                                  # 619 tests, no API key needed
 python scripts/validate_data.py                      # validate the corpus
 python scripts/build_golden_set.py                   # rebuild + verify the golden set
 python -m eval.run_retrieval --variants raw          # retrieval benchmark, 0 LLM calls
@@ -429,21 +518,25 @@ project.
   toward strictness deliberately: a wrongly withheld answer costs the user one
   web search, a wrongly confident one can cost them a wasted trip to a
   government office.
-- **The judge is the same model family as the generator.** A shared blind spot
-  would be invisible to this evaluation. A stronger setup uses a different model
-  as judge plus a human-labelled subset.
+- **The judge is the same model family as the generator.** A second judge from
+  another family (`gpt-oss-120b`) agrees on 94% of claims (κ 0.88), so the headline
+  results don't rest on Qwen grading itself. But the two judges also share some
+  errors, so this is not a substitute for human labels.
 - **Only 15 schemes.** Anything else gets an honest refusal — correct, but
   limited. India has hundreds of central schemes and thousands of state ones.
 - **The data is a snapshot.** Schemes change; `last_verified` is shown everywhere
   and nothing re-checks the source automatically.
 - **Verification costs 2 extra LLM calls** per question (5 more when an answer is
-  repaired and re-checked), roughly tripling median latency in the 20-question preliminary run (3.1 s to 9.0 s, including free-tier rate-limit waits). That is the price of the check.
-- **The retrieval threshold stops off-topic questions and little else** (5/5 off-topic, but only 1 of 9 fake or unindexed). Fake and unindexed schemes mostly score like real ones; the claim check is what stands in their way.
+  repaired and re-checked), about 1.8× the LLM calls on the 279-question run (1.80 → 3.16 per question). Median latency barely moved (4.5 s → 5.1 s), but the slow tail did (p95 9.9 s → 32.8 s, including free-tier rate-limit waits). That is the price of the check.
+- **The retrieval threshold stops off-topic questions and little else** (45/45 off-topic, but only 10 of 90 fake or unindexed on the 279-question set). Fake and unindexed schemes mostly score like real ones; the claim check is what stands in their way.
+- **The judge over-blocks some correct answers**, more often in Hindi (5 extra over-blocks out of 105 answerable questions, all judge errors). It also rejects about half of correct sentences written with Devanagari digits; normalising digits before the judge call is the planned fix.
+- **Grounded substitution is not caught.** An answer about a related real scheme, in place of the fake one asked about, passes because every claim in it is supported. It needs a check that the answer is about the scheme asked for.
 - **Fails closed.** If verification cannot run, the system refuses rather than
   shipping an unchecked answer — availability traded for safety.
-- **50 eval questions is small.** Differences of a few percent are noise, and the
-  set was written by the same team that built the system. Hindi and Hinglish have
-  only 4–5 answerable questions each.
+- **The benchmark is still modest and self-built.** 279 questions (35 answerable
+  concepts per language); run-to-run noise is a few questions, and the set was
+  written by the same team that built the system. A native speaker has not yet
+  reviewed the Hindi and Hinglish wording.
 - **The judge has not yet been validated against human labels.** Until it is,
   "verified" means "the LLM judge and the Python checks found support", not
   "a person confirmed it".
@@ -454,11 +547,13 @@ project.
 The second-half plan, with priorities and "done when" criteria, is in
 [`docs/ROADMAP.md`](docs/ROADMAP.md). The main items:
 
-- Run the full 50-question OFF/ON benchmark, then grow the set to 300+ questions with
-  gold passage ids and translation-paired Hindi/Hinglish questions.
-- An NLI verifier alongside the LLM judge, compared against human labels.
-- A different (ideally stronger) model as judge, to break the shared-blind-spot
-  problem, with a human-labelled subset to calibrate it.
+- ~~Run the full OFF/ON benchmark and grow it to a translation-paired set~~ done:
+  279 questions, plus a fact-inventing baseline generator.
+- ~~A judge from a different model family~~ done: 94.1% agreement, κ 0.88.
+- Human labels of ~300 claim–passage pairs, then an NLI verifier and a two-judge
+  rule ("block only if both flag") compared against them.
+- Normalise Devanagari digits before the judge call, and add a "same scheme as
+  asked" check for grounded substitution.
 - A plain-LLM baseline (no retrieval) for a three-way comparison.
 - Cache claim verdicts by `(claim, chunk_id)` — common questions repeat the same
   claims, so most verification is re-done work.
@@ -479,13 +574,15 @@ app/     config.py schemas.py llm_client.py prompts.py main.py
 core/    ingest.py query_normalizer.py retriever.py generator.py
          guardrail.py eligibility.py answer_cache.py
 data/    schemes/ (15 .md + 15 .rules.json)   raw/ (API responses)
-eval/    golden_set.jsonl  run_retrieval.py  run_eval.py  common.py
+eval/    golden_set.jsonl  paper_set.jsonl  run_retrieval.py  run_eval.py
+         run_second_judge.py  run_numeric_perturbation.py  run_numeric_judge.py
+         rescore_facts.py  key_fact_variants.json  e2e_breakdown.py  common.py
          retrieval_results.md  threshold_results.md  results.md  runs/
 scripts/ fetch_schemes.py build_rules.py validate_data.py
-         build_golden_set.py make_verify_checklist.py
+         build_golden_set.py build_paper_set.py make_verify_checklist.py
          scan_secrets.py deploy_hf.py update_readme_eval.py
-tests/   592 tests
-docs/    PROGRESS_REPORT.md ARCHITECTURE.md RESEARCH.md ROADMAP.md
+tests/   619 tests
+docs/    PROGRESS_REPORT.md ARCHITECTURE.md RESEARCH.md PAPER_PLAN.md ROADMAP.md
          DEMO_GUIDE.md TEST_REPORT.md DECISIONS.md LEARN.md
          INTERVIEW_NOTES.md DEPLOYMENT.md VERIFY_CHECKLIST.md
 ui/      streamlit_app.py
