@@ -216,11 +216,13 @@ under *still to check yourself*, with the official sentence for every rule."
 **Say:**
 
 - "Retrieval is benchmarked in full: Recall@5 is 97% on 35 answerable questions."
-- "The guardrail OFF-versus-ON comparison has run only on a preliminary subset,
-  because the free tier allows about 200k tokens a day; the full run and a
-  human-labelled check of the judge are the first items of the second half."
-- "The judge is the same model as the generator, which is a known threat to
-  validity; a cross-model judge and an NLI verifier are planned."
+- "The guardrail OFF-versus-ON comparison has run on 279 translation-paired
+  questions. With our careful production generator it raises refusals of
+  unanswerable questions from 146 to 152 of 174; with a generator allowed to
+  invent facts, from 55 to 165 of 174."
+- "The judge is the same model family as the generator, which is a threat to
+  validity, so we re-judged the claims with a different family: 94% agreement,
+  Cohen's kappa 0.88. Human labels and an NLI verifier are next."
 
 ---
 

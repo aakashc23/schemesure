@@ -166,7 +166,7 @@ What each layer is responsible for:
 | Check | Done by | Can it be fooled? |
 |---|---|---|
 | Is there enough evidence to try? | Python threshold on retrieval score | Yes, by on-topic but unindexed questions (see eval results) |
-| Is each claim supported? | LLM judge, sees only the passages | Yes; same model family as the generator. Human labels are planned (Roadmap P0-5) |
+| Is each claim supported? | LLM judge, sees only the passages | Yes; same model family as the generator. A second-family judge agrees on 94.1% of claims (κ 0.88, `eval/runs/second_judge/`); human labels are planned (Roadmap P0-5) |
 | Does the cited evidence exist? | Python | No — fabricated ids are rejected in code |
 | Do numbers and links appear in the evidence? | Python regex + normalisation | Narrowly: numbers below 10 are not checked |
 | Is the final decision consistent? | Python `decide()` (unit-tested) | No — it is a pure function |
@@ -242,7 +242,7 @@ These are the seams the second-half work plugs into (see `ROADMAP.md`):
 | Planned work | Where it attaches | What changes |
 |---|---|---|
 | NLI verifier (*planned*) | `Guardrail(..., embed_fn=...)` already accepts an optional signal function; an `nli_fn` would sit beside it | A new per-claim field, recorded first; routing only after it is validated |
-| Cross-model judge (*planned*) | `judge_claims(llm, ...)` takes the client as an argument | A second `LLMClient` with a different model |
+| Cross-model judge (*done offline*, `eval/run_second_judge.py`) | `judge_claims(llm, ...)` takes the client as an argument | A second `LLMClient` with a different model; not yet used in production, where a "block only if both flag" rule would be tested on human labels first |
 | Larger corpus (*planned*) | `data/schemes/` + `validate_data.py` + `ingest.py` | More files; no code change for Markdown sources |
 | Metadata pre-filter (*planned*) | `Retriever.search` | A `where={"scheme_id": ...}` filter in the Chroma query |
 | Conditional eligibility rules (*planned*) | `check_scheme` | New rule types; unmodelled conditions move into checked rules |

@@ -1,5 +1,11 @@
 # Evaluation results
 
+> **This is the first, 50-question evaluation (Nov 2026).** It has been superseded by
+> the 279-question translation-paired benchmark and its follow-up experiments in
+> [`runs/`](runs/) (`e2e_paper_set_splitfix/`, `e2e_paper_set_loose/`,
+> `second_judge/`, `numeric_perturbation/`), summarised in the
+> [README](../README.md#evaluation) and [`docs/PAPER_PLAN.md`](../docs/PAPER_PLAN.md) §3.
+
 The same 50 golden-set questions run with the verification layer **off** (plain RAG, the baseline) and **on**. Each question is normalized once and both conditions retrieve with that identical query; the only difference is whether answers are checked before being returned.
 
 ## Setup
