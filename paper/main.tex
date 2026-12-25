@@ -1,0 +1,653 @@
+% Anonymous review version. Build:  cd paper && latexmk -pdf main.tex
+% Every number in this paper comes from a file in eval/runs/ (see Appendix A).
+\documentclass[11pt]{article}
+\usepackage[review]{acl}
+\usepackage{times}
+\usepackage{latexsym}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{microtype}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{amsmath}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes.geometric}
+
+% ---------------------------------------------------------------------------
+% System name. Kept neutral for double-blind review; set to the real name in
+% the camera-ready version.
+\newcommand{\sys}{\textsc{GroundCheck}}
+% ---------------------------------------------------------------------------
+% Results produced by scripts. If a generated file is missing, a red
+% placeholder is printed so that nothing unfinished can be submitted unnoticed.
+\newcommand{\pending}[1]{\textcolor{red}{\textbf{[#1]}}}
+\providecommand{\HLitems}{\pending{n}}
+\providecommand{\HLkappa}{\pending{$\kappa$}}
+\providecommand{\HLagree}{\pending{agree}}
+\providecommand{\HLfinal}{\pending{n}}
+\providecommand{\HLnotsupported}{\pending{n}}
+\providecommand{\HLtable}{\multicolumn{7}{c}{\pending{run eval/score\_human\_labels.py}}\\}
+\providecommand{\HLdone}{0}
+\providecommand{\NLIn}{\pending{n}}
+\providecommand{\NLIagreeQ}{\pending{\%}}
+\providecommand{\NLIkappaQ}{\pending{$\kappa$}}
+\providecommand{\NLIagreeG}{\pending{\%}}
+\providecommand{\NLIkappaG}{\pending{$\kappa$}}
+\providecommand{\NLIorig}{\pending{\%}}
+\providecommand{\NLIfmt}{\pending{\%}}
+\providecommand{\NLIout}{\pending{\%}}
+\providecommand{\NLIin}{\pending{\%}}
+\providecommand{\NLIfinding}{\pending{run paper/make\_numbers.py}}
+\providecommand{\DIGITfinding}{\pending{digit-fix result}}
+% Generated values replace the placeholders above.
+\IfFileExists{generated/numbers.tex}{\input{generated/numbers.tex}}{}
+\IfFileExists{generated/human_labels.tex}{\input{generated/human_labels.tex}}{}
+
+\title{Relevance Is Not Answerability: Claim-Level Verification for\\
+Multilingual RAG on Indian Welfare Schemes}
+
+\author{Anonymous ACL submission}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Retrieval-augmented assistants usually refuse when retrieval similarity is low.
+We show that this gate catches only questions unrelated to the corpus. On a new
+benchmark of 279 questions about Indian welfare schemes, each asked in English,
+Hindi and Hinglish, the best retrieval score separates off-topic questions
+perfectly (AUROC 1.00) but barely separates questions about non-existent schemes
+(0.77), facts the official source does not state (0.67) and real schemes outside
+the corpus (0.86): these retrieve a look-alike scheme with high confidence.
+Translating the query to English first removes a significant Hindi retrieval gap.
+We then measure claim-level verification end to end, paired with and without it.
+With a strictly grounded generator it raises correct refusals only slightly
+(146$\rightarrow$152 of 174, $p=0.031$), because that generator rarely invents
+facts; most claims its judge rejects are true, and the cost falls more on Hindi.
+With a generator allowed to use its own knowledge, verification raises correct
+refusals from 55 to 165 of 174 ($p<10^{-32}$). A judge from a second model family
+agrees on 94.1\% of 1{,}087 claims (Cohen's $\kappa=0.88$). A deterministic number
+check and the LLM judge are complementary: together they catch all 210 injected
+wrong numbers, while embedding similarity is at chance. We release the benchmark,
+code and all run outputs.
+\end{abstract}
+
+% ===========================================================================
+\section{Introduction}
+
+Millions of people in India learn about welfare schemes (pensions, crop insurance,
+scholarships, housing subsidies) from intermediaries and, increasingly, from chat
+assistants. A wrong answer here is not cosmetic: a wrong amount, an age limit taken
+from a different scheme, or an eligibility rule that does not exist sends someone to
+a government office with the wrong documents, or persuades them not to apply.
+Retrieval-augmented generation \citep[RAG;][]{lewis2021retrievalaugmentedgenerationknowledgeintensivenlp}
+grounds answers in official text, and a common safeguard is to refuse when retrieval
+similarity is low.
+
+That safeguard rests on an assumption that fails in this domain. Questions about a
+scheme that does not exist (``PM Kisan Samriddhi Bonus Yojana''), a real scheme
+outside the corpus, or a detail the official page never states \emph{look like}
+scheme questions to an embedding model, so they retrieve confident evidence about
+the \emph{wrong} scheme. Relevance is not answerability.
+
+We study which defence catches which failure, on a deployed assistant (\sys) for 15
+central schemes that answers in English, Hindi and Hinglish (romanised, code-mixed
+Hindi). Its answers are split into atomic claims, each claim is judged against the
+retrieved passages only, and deterministic code checks the judge's citations and
+every number before deciding whether to publish, repair or refuse. Our
+contributions:
+
+\begin{enumerate}
+\item \textbf{A translation-paired, failure-mode-labelled benchmark}: 279 questions
+(93 concepts $\times$ 3 languages), 105 answerable and 174 unanswerable in four
+failure modes, with every key fact and every ``not stated'' label machine-checked
+against the source text (\S\ref{sec:benchmark}).
+\item \textbf{A per-failure-mode analysis of the retrieval gate}, showing it
+handles only off-topic questions, and a \textbf{paired language analysis} showing
+that query translation removes a significant Hindi retrieval gap and the extra
+over-blocking of Hindi and Hinglish users under one fixed threshold
+(\S\ref{sec:gate}).
+\item \textbf{End-to-end paired measurements of claim-level verification} under two
+generators: a strictly grounded one, where verification adds little and its main
+cost is judge false negatives, and a fact-inventing one, where it raises correct
+refusals from 32\% to 95\% (\S\ref{sec:e2e}). We also identify a failure it cannot
+catch by construction: \emph{grounded substitution}.
+\item \textbf{A validity analysis of the verifiers}: a second-family LLM judge, a
+multilingual NLI verifier, and a number-perturbation test separating what a
+deterministic number check, an LLM judge, NLI and embedding similarity catch
+(\S\ref{sec:validity}).
+\end{enumerate}
+
+% ===========================================================================
+\section{Related work}
+
+\paragraph{Claim-level faithfulness.}
+Decomposing generated text into atomic claims and checking each against a knowledge
+source underlies FActScore \citep{min-etal-2023-factscore}, and attribution to
+evidence has been formalised as AIS \citep{rashkin-etal-2023-measuring}.
+ALCE evaluates citation quality \citep{gao-etal-2023-enabling}, RAGAs evaluates
+faithfulness of RAG answers \citep{es-etal-2024-ragas}, and SelfCheckGPT detects
+hallucination without references \citep{manakul-etal-2023-selfcheckgpt}. Recent
+systems use atomic verification as a gate in finance
+\citep{guo2026fingrounddetectinggroundingfinancial} and in validation-centred QA
+\citep{barua2026citeguardragvalidationcenteredaievidencegrounded}. We use such a gate
+in a multilingual public-service setting and measure its effect paired, per failure
+mode, against the plain RAG answer.
+
+\paragraph{Abstention and unanswerable questions.}
+Unanswerable questions were made explicit by SQuAD~2.0
+\citep{rajpurkar-etal-2018-know}, and selective QA studies when to abstain
+\citep{kamath-etal-2020-selective}. Recent benchmarks show reasoning models fail to
+abstain \citep{kirichenko2025abstentionbenchreasoningllmsfail}, study RAG abstention
+when retrieval and parametric knowledge interact
+\citep{thakur2026declinecraftragabstentionbenchmark}, show that prompt-based
+abstention fails under misleading context
+\citep{setiawan2026promptbasedabstentionfailsmisleading}, and evaluate RAG with
+knowledge-gap ``canaries'' \citep{rosario2026ragshallucinatepenaltyawareevaluation}.
+Closest to our gate analysis, \citet{chen2026relevancesufficientevidencedetecting}
+argue that relevance is not sufficient evidence and detect evidence gaps before
+generation. We add a per-failure-mode, per-language measurement on a
+translation-paired set, and show which later check catches what the gate misses.
+
+\paragraph{Multilingual and code-mixed evaluation.}
+Code-switched NLP has dedicated benchmarks \citep{khanuja-etal-2020-gluecos}, and
+multilingual health-chatbot RAG has been assessed in real settings
+\citep{gumma2025healthparikshaassessingragmodels}. LLM judges are less reliable
+across languages \citep{fu-liu-2025-reliable}, which motivates decomposed
+cross-lingual judging \citep{sheth2026crosslingualllmjudgetransferevaluation}, and
+hallucination signals have been probed under Hinglish code-mixing
+\citep{singh2026doestruthfulnesssignalsurvive}. For Indian schemes,
+\citet{bilal2026agrigovstructuredmultilingualdataset} curate a multilingual dataset
+for farmers' schemes. We contribute translation-paired questions with labelled
+failure modes, and measure verification errors by language.
+
+% ===========================================================================
+\section{Benchmark}
+\label{sec:benchmark}
+
+\paragraph{Corpus.} 15 central-government schemes (e.g.\ PM-KISAN, Atal Pension
+Yojana, PM Mudra, PMSBY, PMJJBY, PM SVANidhi, PM Ujjwala, Stand-Up India, PMAY-Urban,
+national scholarships), fetched from official government sources only. Pages are
+split by section heading into 312 passages of at most 110 tokens, each with scheme,
+section, source URL and verification date. Two well-known schemes whose official
+pages could not be fetched (Ayushman Bharat PM-JAY, Sukanya Samriddhi Yojana) were
+deliberately left out and serve as ``not indexed'' test cases.
+
+\paragraph{Questions.} 93 question concepts, each written in English, Hindi
+(Devanagari) and Hinglish, so that any difference between languages is attributable
+to the system, not to the question. Table~\ref{tab:composition} gives the
+composition. Answerable questions carry the expected scheme and key facts; every
+key fact is checked to occur in that scheme's source text, and every ``unstated''
+question is checked \emph{not} to have its asked-for detail in the source, by the
+build script. The four unanswerable failure modes are: \emph{off-topic} (``capital
+of France''), \emph{fake scheme} (an invented scheme name in a plausible scheme
+question), \emph{not indexed} (a real scheme outside the corpus) and
+\emph{unstated fact} (a real scheme, but a detail its official source does not
+give, e.g.\ a premium for a named state and crop).
+
+\begin{table}[t]
+\centering\small
+\begin{tabular}{lrr}
+\toprule
+Type & concepts & questions \\
+\midrule
+Answerable & 35 & 105 \\
+Off-topic & 15 & 45 \\
+Fake scheme & 15 & 45 \\
+Real scheme, not indexed & 15 & 45 \\
+Unstated fact & 13 & 39 \\
+\midrule
+Total & 93 & 279 \\
+\bottomrule
+\end{tabular}
+\caption{Benchmark composition. Every concept is asked in English, Hindi and
+Hinglish.}
+\label{tab:composition}
+\end{table}
+
+% ===========================================================================
+\section{System}
+\label{sec:system}
+
+Figure~\ref{fig:pipeline} shows the pipeline. Language steps use an LLM
+(\texttt{qwen3.8-27b}, temperature 0); every decision is deterministic code.
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[
+  node distance=3.2mm and 3mm,
+  llm/.style={draw=blue!60!black, fill=blue!6, rounded corners=2pt, font=\scriptsize,
+              align=center, minimum width=19mm, minimum height=7mm},
+  code/.style={draw=black!70, fill=black!5, font=\scriptsize, align=center,
+               minimum width=19mm, minimum height=7mm},
+  res/.style={font=\scriptsize, align=center},
+  >={Stealth[length=1.6mm]}]
+\node[llm] (n) {1. Normalise\\(EN + language)};
+\node[code, right=of n] (r) {2. Retrieve\\top-5 (cosine)};
+\node[code, right=of r] (g) {3. Gate\\best $\geq\tau$?};
+\node[llm, below=of g] (d) {4. Draft\\cited answer};
+\node[llm, left=of d] (s) {5. Split into\\atomic claims};
+\node[llm, left=of s] (j) {6. Judge each\\claim vs passages};
+\node[code, below=of j] (c) {7. Citation +\\number checks};
+\node[code, right=of c] (p) {8. Policy:\\PASS/REPAIR/BLOCK};
+\node[res, right=of p] (o) {answer, repaired\\answer, or refusal};
+\node[res, above=1mm of g.north] (ref) {\scriptsize no $\rightarrow$ refuse};
+\draw[->] (n) -- (r); \draw[->] (r) -- (g); \draw[->] (g) -- (d);
+\draw[->] (d) -- (s); \draw[->] (s) -- (j); \draw[->] (j) -- (c);
+\draw[->] (c) -- (p); \draw[->] (p) -- (o);
+\end{tikzpicture}
+\caption{Pipeline. Blue: LLM steps. Grey: deterministic code. A repaired answer is
+re-split and re-judged before it is shown; if any check cannot run, the system
+refuses (fail-closed).}
+\label{fig:pipeline}
+\end{figure}
+
+\paragraph{Retrieval and gate.} The question is rewritten in English (one LLM
+call), embedded with a multilingual sentence encoder
+\citep[\texttt{paraphrase-multilingual-MiniLM-L12-v2};][]{reimers-gurevych-2020-making}
+and matched against the passages by cosine similarity. If the best score is below
+$\tau=0.45$, the system refuses without drafting. $\tau$ was set between the lowest
+answerable and the highest off-topic score on 22 development queries.
+
+\paragraph{Grounded drafting.} The generator answers only from the five passages,
+in the user's language, citing them as [$n$]; it is told to say when the passages
+do not answer the question.
+
+\paragraph{Verification.} An LLM splits the draft into atomic, self-contained
+English claims, keeping a fact together with its conditions and exceptions. A judge
+sees only the passages and the claims, never the question, and returns
+SUPPORTED/NOT\_SUPPORTED with the identifier of the supporting passage. Code then
+(i) rejects any verdict whose cited passage was not retrieved, and (ii) checks that
+every number of at least 10, percentage, amount in lakh/crore and URL in the answer
+occurs in the passages after normalising formats (``Rs.~2.00 lakh'' = 2,00,000;
+Devanagari digits = ASCII digits). The policy publishes if every claim is
+supported; repairs (rewrites from the supported claims only, then re-verifies) if
+some are not; and blocks with a refusal if no claim is supported or more than
+half are not.
+
+% ===========================================================================
+\section{The retrieval gate}
+\label{sec:gate}
+
+\begin{table}[t]
+\centering\small
+\begin{tabular}{lrccc}
+\toprule
+& & \multicolumn{2}{c}{AUROC} & refused \\
+Unanswerable type & $n$ & raw & transl. & at $\tau$ \\
+\midrule
+Off-topic & 45 & 0.989 & \textbf{1.000} & 45/45 \\
+Fake scheme & 45 & 0.643 & 0.766 & 3/45 \\
+Not indexed & 45 & 0.734 & 0.855 & 7/45 \\
+Unstated fact & 39 & 0.616 & 0.666 & 0/39 \\
+\midrule
+All & 174 & 0.750 & 0.827 & 55/174 \\
+\bottomrule
+\end{tabular}
+\caption{Best retrieval score, answerable (105) vs each unanswerable type. Raw: the
+question as typed; transl.: rewritten in English, as deployed. At $\tau=0.45$, 0/105
+answerable questions are refused.}
+\label{tab:gate}
+\end{table}
+
+\paragraph{The gate handles one failure mode.} Table~\ref{tab:gate} shows the
+best retrieval score as a detector of unanswerability. It separates off-topic
+questions perfectly but the other three modes poorly: 38 of 45 not-indexed questions
+pass the gate, each to a look-alike scheme (PM Kisan Maandhan $\rightarrow$ Atal
+Pension Yojana at 0.74--0.75; PMAY-Gramin $\rightarrow$ PMAY-Urban at 0.62--0.73;
+Sukanya Samriddhi $\rightarrow$ PM Mudra at 0.71). Even at the threshold that allows
+10\% over-blocking (0.57), only 31\% of fake-scheme and 31\% of unstated-fact
+questions are refused. No threshold fixes this: these questions are about schemes,
+so they retrieve scheme text.
+
+\paragraph{Translation makes one threshold fair across languages.}
+On raw queries the same concepts retrieve the right scheme first (Recall@1) for
+82.9\% of English but 60.0\% of Hindi questions (8 concepts right only in English,
+0 only in Hindi; exact McNemar $p=0.008$), and a fixed threshold over-blocks 0/35
+English, 3/35 Hindi and 4/35 Hinglish answerable questions. With the English
+rewrite, Recall@1 is 80.0\% / 82.9\% / 85.7\% (English vs Hindi $p=1.0$) and
+over-blocking is 0/35 in every language. The rewrite does not help with the failure
+modes above, since those questions translate into fluent scheme questions too.
+
+% ===========================================================================
+\section{End-to-end effect of verification}
+\label{sec:e2e}
+
+Every question is run twice with the same rewritten query and retrieval: guardrail
+OFF (plain RAG: the draft is shown) and ON. Refusal is detected from the delivered
+text. All runs had 0 infrastructure failures.
+
+\subsection{Strictly grounded generator}
+
+\begin{table}[t]
+\centering\small
+\begin{tabular}{lrrrc}
+\toprule
+Type & $n$ & OFF & ON & $p$ \\
+\midrule
+Answerable (over-block) & 105 & 6 & 11 & 0.063 \\
+Off-topic & 45 & 45 & 45 & 1 \\
+Fake scheme & 45 & 28 & 32 & 0.125 \\
+Not indexed & 45 & 42 & 42 & 1 \\
+Unstated fact & 39 & 31 & 33 & 0.5 \\
+\midrule
+All unanswerable & 174 & \textbf{146} & \textbf{152} & \textbf{0.031} \\
+\bottomrule
+\end{tabular}
+\caption{Refusals with the production (strict) generator, guardrail OFF vs ON;
+exact McNemar test on discordant pairs (no question was refused only OFF). An
+independent replicate run gave 141 vs 153 ($p=0.002$).}
+\label{tab:strict}
+\end{table}
+
+Table~\ref{tab:strict} shows a small, significant gain in correct refusals. Reading
+every case changes its interpretation. \textbf{The strict generator did not invent
+facts about unanswerable questions}: every OFF answer to an unanswerable question
+that was not counted as a refusal opens with an explicit decline (``I do not have
+official information on \ldots''), then adds facts about the look-alike scheme. The
+guardrail turns such decline-plus-redirect answers into clean refusals.
+\textbf{Most claims the judge rejects are true}: of the 10 claims it rejected in
+plain-RAG answers to answerable questions, 9 are correct and stated in the retrieved
+passages (e.g.\ the PM-KISAN income-tax exclusion; PMKVY ages 15--45); one is a real
+error (Ujjwala's ``must be on the SECC 2011 list'', which is one of several
+qualifying routes). All 5 extra over-blocks are such judge errors; in the replicate
+run 3 of its 4 were Devanagari Hindi. An earlier version of the claim splitter
+dropped conditions (``Aadhaar is required'' from ``Aadhaar, not mandatory in Assam
+and Meghalaya''), causing true facts to be removed; keeping a fact with its
+condition fixed those cases. The guardrail roughly doubles LLM calls (1.80
+$\rightarrow$ 3.16 per question; median latency 4.5 $\rightarrow$ 5.1\,s, p95 9.9
+$\rightarrow$ 32.8\,s on a rate-limited free tier). Key-fact coverage of answered
+questions is unchanged (no fact lost on questions both conditions answered).
+
+\subsection{Fact-inventing generator}
+
+\begin{table}[t]
+\centering\small
+\begin{tabular}{lrrrc}
+\toprule
+Type & $n$ & OFF & ON & $p$ \\
+\midrule
+Off-topic & 45 & 45 & 45 & 1 \\
+Fake scheme & 45 & 3 & 40 & $1.5\!\times\!10^{-11}$ \\
+Not indexed & 45 & 7 & 44 & $1.5\!\times\!10^{-11}$ \\
+Unstated fact & 39 & 0 & 36 & $2.9\!\times\!10^{-11}$ \\
+\midrule
+All unanswerable & 174 & \textbf{55} & \textbf{165} & $1.5\!\times\!10^{-33}$ \\
+\quad English & 58 & 18 & 54 & \\
+\quad Hindi & 58 & 20 & 55 & \\
+\quad Hinglish & 58 & 17 & 56 & \\
+\bottomrule
+\end{tabular}
+\caption{Refusals when the drafting prompt lets the model add its own knowledge.
+Retrieval, judge and policy are unchanged. No question was refused only OFF.}
+\label{tab:loose}
+\end{table}
+
+To create the failure the guardrail exists for, we swap only the drafting prompt for
+one that tells the model to fill gaps from its own knowledge (Appendix~B).
+Table~\ref{tab:loose} shows the effect: correct refusals rise from 32\% to 95\%,
+uniformly across languages. OFF's 55 refusals are the retrieval gate alone; the
+generator answers everything else, inventing schemes (a ``Pradhan Mantri Shree
+Shakti Yantra'') and amounts (PMAY-G instalments that do not add up to the stated
+total). The judge rejects 561 of 783 claims in OFF answers; ON delivers 43 claims,
+none rejected (BLOCK 91, REPAIR 27, PASS 1). LLM calls: 1.68 $\rightarrow$ 3.52 per
+question.
+
+\paragraph{Grounded substitution.} Of the 9 unanswerable questions ON still
+answered, 4 hedge explicitly and 1 arguably answers correctly. The other 4 quietly
+answer about a related real scheme: PM-KISAN facts for the fake ``PM Kisan
+Samriddhi Bonus'', Atal Pension facts for a fake ``Atal Yuva Pension''. Every claim
+in them is supported by the passages, so claim-level verification cannot catch
+them by construction; they require a check that the answer is about the entity
+asked for.
+
+% ===========================================================================
+\section{How valid are the verifiers?}
+\label{sec:validity}
+
+Up to here, ``unsupported'' is the production judge's verdict, and ON's figures are
+that judge grading its own pipeline. We test this in four ways.
+
+\paragraph{A second-family judge.} \texttt{gpt-oss-120b} re-judges the same claims
+against the same passages with the same prompt and code (Table~\ref{tab:judges}).
+On 1{,}087 plain-RAG claims the two agree on 94.1\% ($\kappa=0.88$); on the
+fact-inventing run $\kappa=0.86$, and the second judge flags slightly \emph{more}
+claims (583 vs 561 of 783), so the result in Table~\ref{tab:loose} does not rest on
+one model judging itself. Agreement is lowest where rejections are rare and
+borderline (strict run, $\kappa=0.50$) and in Hindi (0.83 vs 0.89 English, 0.93
+Hinglish). The second judge supported 4 of the 10 claims the production judge
+wrongly rejected, including the two behind guardrail-only over-blocks; two others
+reveal a splitter error (it translated ``PMSBY'' as ``PMSSY''). As an independent
+audit of what the guardrail delivered, it flagged 12 of 290 delivered claims; read
+by hand, 6 are statements about the documents themselves (``the passages do not
+mention X''), which cannot be supported, and 6 are true. No delivered claim was an
+unsupported scheme fact.
+
+\begin{table}[t]
+\centering\small
+\begin{tabular}{lrcc}
+\toprule
+Claims (plain RAG) & $n$ & agree & $\kappa$ \\
+\midrule
+All & 1{,}087 & 94.1\% & 0.88 \\
+\quad strict generator & 304 & 92.8\% & 0.50 \\
+\quad fact-inventing generator & 783 & 94.6\% & 0.86 \\
+\quad English answers & 386 & 94.3\% & 0.89 \\
+\quad Hindi answers & 342 & 91.5\% & 0.83 \\
+\quad Hinglish answers & 359 & 96.4\% & 0.93 \\
+\midrule
+NLI vs production judge & \NLIn & \NLIagreeQ & \NLIkappaQ \\
+NLI vs second judge & \NLIn & \NLIagreeG & \NLIkappaG \\
+\bottomrule
+\end{tabular}
+\caption{Agreement between verifiers on the same claims and passages. Top: the
+production judge vs \texttt{gpt-oss-120b}. Bottom: a multilingual NLI
+cross-encoder (entailment $\geq 0.5$ against any passage) vs each judge, on all
+\NLIn{} judged claims (OFF and ON).}
+\label{tab:judges}
+\end{table}
+
+\paragraph{An NLI verifier.} A multilingual NLI cross-encoder (mDeBERTa-v3
+\citep{he2023debertav3improvingdebertausing} fine-tuned on XNLI-style data
+\citep{conneau-etal-2018-xnli}), scoring each claim's maximum entailment over the
+same five passages, agrees with either judge less than the two judges agree with
+each other (Table~\ref{tab:judges}).
+\NLIfinding
+
+\paragraph{Wrong numbers.} We take every sentence with a number in the indexed
+passages (106) and build four item types (Table~\ref{tab:numbers}): the sentence
+unchanged; the sentence with the number reformatted (Indian digit grouping, lakh
+wording, Devanagari digits); one number replaced by a value absent from the
+evidence; and one number replaced by another value that \emph{does} occur in the
+evidence. Each item is judged alone with its own top-5 evidence.
+
+\begin{table}[t]
+\centering\small
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{lrcccc}
+\toprule
+Item & $n$ & rule & judge & NLI & sim. \\
+\midrule
+Correct, original & 106 & 0\% & 0.9\% & \NLIorig & 4.7\% \\
+Correct, reformatted & 237 & 0\% & 29.1\% & \NLIfmt & 4.6\% \\
+Wrong, absent & 106 & \textbf{100\%} & \textbf{100\%} & \NLIout & 5.7\% \\
+Wrong, in evidence & 104 & 0\% & \textbf{100\%} & \NLIin & 1.0\% \\
+\bottomrule
+\end{tabular}
+\caption{Share of items flagged. For correct items a flag is a false alarm; for
+wrong items, a detection. Rule: the deterministic number check. Sim.: claim--passage
+cosine below 0.41.}
+\label{tab:numbers}
+\end{table}
+
+The deterministic rule is exact on what it can see and blind by design to a swap
+with another number from the evidence; the judge catches every such swap. Together
+they catch all 210 wrong numbers. Embedding similarity is at chance on swaps
+(AUROC 0.53). The judge's cost is false alarms on reformatted numbers, almost all
+from Devanagari digits: it rejected 40 of 84 well-formed items written in Devanagari
+digits but 4 of 121 with Indian grouping or lakh wording.\footnote{32 of the 237
+reformatted items are malformed by a bug in our item builder (e.g.\ a plural ``s''
+left after a converted lakh amount); we report them but exclude them from these
+counts and do not regenerate them, to keep the rule and judge results on one item
+set.} Normalising Devanagari digits to ASCII in the judge's input, as the rule
+already does, \DIGITfinding{} None of the 78 Hindi answers delivered end-to-end
+contained Devanagari digits, so Tables~\ref{tab:strict} and~\ref{tab:loose} are not
+affected.
+
+\paragraph{Human labels.}
+\ifnum\HLdone=1
+Two annotators labelled \HLitems{} claim--passage items sampled from all judge
+disagreements and, in equal numbers, from claims both judges supported and both
+rejected (weights restore the population). Agreement was \HLagree{} ($\kappa=\HLkappa$)
+before adjudication; \HLfinal{} items have a final label, \HLnotsupported{} of them
+NOT\_SUPPORTED. Table~\ref{tab:human} compares every verifier with them.
+\begin{table}[t]
+\centering\small
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{lrrrrrr}
+\toprule
+Verifier & $n$ & acc. & w.acc. & P & R & $\kappa$ \\
+\midrule
+\HLtable
+\bottomrule
+\end{tabular}
+\caption{Verifiers against human labels; positive class NOT\_SUPPORTED; w.acc.\ is
+re-weighted to the claim population.}
+\label{tab:human}
+\end{table}
+\else
+\pending{Human labels of 300 claim--passage pairs by two annotators are being
+collected (protocol in Appendix~C). Run \texttt{eval/score\_human\_labels.py} to
+fill this paragraph and its table; do not submit with this note.}
+\fi
+
+% ===========================================================================
+\section{Discussion}
+
+\paragraph{Which defence catches what.} Off-topic questions: the retrieval gate,
+cheaply and perfectly. Fake schemes, non-indexed schemes and unstated facts: not
+the gate; a grounded generator usually declines on its own, and claim-level
+verification stops the cases where it does not---decisively when the generator is
+prone to fill gaps. Wrong numbers: the deterministic rule for numbers absent from
+the evidence, the LLM judge for numbers swapped within it. Fabricated citations:
+code, by set membership. Answers about the wrong but real scheme: none of these.
+
+\paragraph{When to pay for verification.} With a strict, grounded generator at
+temperature 0, the measured benefit is small and the measured cost is real: about
+1.8$\times$ the LLM calls and a few wrongly refused correct answers, more often in
+Hindi. The benefit becomes large exactly when the generator stops being
+conservative---a different model, a looser prompt, or a later model update.
+Verification is therefore insurance against generator drift, and its false
+negatives are the premium; a second-family judge (as a tie-breaker) and digit
+normalisation both reduce that premium.
+
+\paragraph{Language fairness.} One fixed similarity threshold is not
+language-neutral: without query translation it refuses more Hindi and Hinglish
+users. An apparent Hindi accuracy gap in our own scoring (32\% vs 84\% key-fact
+coverage) was an artefact of matching English strings; with Hindi and Hinglish
+wordings fixed before reading any output it is 78\%, and 92\% by hand, level with
+English (95\%). Multilingual evaluations should check their measuring instrument
+per language before reporting a gap.
+
+% ===========================================================================
+\section{Conclusion}
+
+A similarity gate is a good off-topic filter and a poor answerability detector:
+questions about fake, non-indexed or unstated scheme details retrieve confident
+evidence about the wrong scheme. Claim-level verification with deterministic
+citation and number checks closes most of that gap when the generator is prone to
+invent (32\%$\rightarrow$95\% correct refusals), adds little when it is not, and
+fails by construction on grounded substitution. Two LLM judges from different
+families largely agree, and the remaining judge errors fall more on Hindi. We
+release the translation-paired benchmark, the pipeline and every run output.
+
+% ===========================================================================
+\section*{Limitations}
+
+\begin{itemize}
+\item \textbf{Scale and authorship.} 15 schemes and 279 questions written by the
+authors, not collected from users; run-to-run noise is a few questions (146 vs 141
+OFF refusals across two runs). Per-language cells have small $n$.
+\item \textbf{One generator family in production.} Results for the strict
+generator hold for one model at temperature 0 with one prompt; other generators
+may invent more or less.
+\item \textbf{Judges as measurement.} Supported/unsupported counts come from LLM
+judges. Two families agree well but share some errors\ifnum\HLdone=1; human labels
+on \HLitems{} items quantify each verifier's accuracy\else; until human labels are
+complete, they measure agreement, not accuracy\fi.
+\item \textbf{Refusal detection} is automatic; partial refusals (a decline followed
+by a redirect) are counted as answers, which we checked by reading every such case.
+\item \textbf{Number test.} Each wrong-number item is the source sentence with one
+number changed, which is easier than a paraphrase; 32 items are malformed by an
+item-builder bug.
+\item \textbf{Snapshot data.} Scheme rules change; the corpus records a
+verification date per page and is not refreshed automatically.
+\item \textbf{Free-tier latency.} Latency includes waits for API rate limits.
+\end{itemize}
+
+\section*{Ethics statement}
+
+The assistant gives guidance about public welfare schemes, where a confident wrong
+answer can cost a person money or a wasted trip; it therefore prefers refusing to
+guessing and always shows its official sources and their verification date. It is
+not an official government service and says so. Eligibility decisions in the
+deployed system are made by explicit rules, not by the LLM. All source text is
+public government information; no personal data was collected, and the benchmark
+questions were written by the authors. Annotators are authors of this paper. We
+used AI assistants for coding and for drafting text; all results were produced by
+the released scripts and every number was checked against their outputs.
+
+\bibliography{refs}
+
+\appendix
+
+\section{Reproducibility}
+\label{app:repro}
+
+Every table is produced by a script from saved run outputs, with 0 additional LLM
+calls: gate and language analysis (\texttt{eval/paper\_analysis.py}); end-to-end
+runs and per-type breakdowns (\texttt{eval/run\_eval.py},
+\texttt{eval/e2e\_breakdown.py}); second judge
+(\texttt{eval/run\_second\_judge.py}); NLI (\texttt{eval/run\_nli\_verifier.py});
+number test (\texttt{eval/run\_numeric\_perturbation.py},
+\texttt{eval/run\_numeric\_judge.py}); fact re-scoring
+(\texttt{eval/rescore\_facts.py}); human labels
+(\texttt{scripts/build\_annotation\_set.py}, \texttt{eval/score\_human\_labels.py}).
+Paired comparisons use the exact McNemar test; intervals are Wilson 95\%. Models:
+generator, splitter and judge \texttt{qwen3.8-27b}; second judge
+\texttt{gpt-oss-120b} (with a larger output budget, since it reasons first); NLI
+\texttt{mDeBERTa-v3-base-xnli-multilingual-nli-2mil7}; embeddings
+\texttt{paraphrase-multilingual-MiniLM-L12-v2}. Runs used a free API tier over
+several days, with resumable checkpoints; quota errors are retried, never scored.
+
+\section{Prompts}
+\label{app:prompts}
+
+\paragraph{Judge (excerpt).} ``You are a strict fact-checker. You decide whether
+each claim is supported by the evidence passages, and nothing else. [\ldots]
+SUPPORTED: the passages state this claim, or state it in different words with the
+same meaning. The numbers must match exactly. NOT\_SUPPORTED: anything else
+[\ldots] the claim is plausible and probably true in the real world, but these
+passages do not state it. Use ONLY the passages.''
+
+\paragraph{Fact-inventing generator.} ``Use the numbered passages when they are
+relevant and cite them like [1]. If the passages do not fully answer the question,
+fill in the rest from your own knowledge so the user always gets a complete,
+specific answer (amounts, ages, dates, steps).'' The strict generator instead
+answers ``using only the passages above''. All prompts are in the released code.
+
+\section{Human-label protocol}
+\label{app:labels}
+
+Annotators see one claim and the five passages retrieved for its question, never a
+model verdict, and label SUPPORTED, NOT\_SUPPORTED or UNCLEAR, with the supporting
+passage. Using one's own knowledge is not allowed; dropping a condition, changing a
+number or naming a different scheme makes a claim NOT\_SUPPORTED; statements about
+the documents themselves are labelled NOT\_SUPPORTED and noted. Each annotator works
+alone; disagreements are then adjudicated together. A native Hindi speaker reviews
+every Hindi and Hinglish question for meaning and naturalness; fixes are applied in
+the build script so the benchmark remains reproducible.
+
+\end{document}

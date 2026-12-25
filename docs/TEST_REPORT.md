@@ -6,7 +6,7 @@ gives the exact command, so every number can be reproduced. Nothing here is esti
 
 | Layer | What it shows | Result |
 |---|---|---|
-| [1. Automated tests](#1-automated-tests) | the code does what it claims, offline | **619 passed, 0 failed** |
+| [1. Automated tests](#1-automated-tests) | the code does what it claims, offline | **636 passed, 0 failed** |
 | [2. Retrieval benchmark](#2-retrieval-benchmark-full-run) | the right scheme comes back | full run, n = 50 |
 | [3. End-to-end evaluation](#3-end-to-end-evaluation-preliminary) | guardrail OFF vs ON | preliminary subset; **superseded by the 279-question runs** ([§3b](#3b-later-evaluation-279-questions-dec-2026)) |
 | [4. Manual and live checks](#4-manual-and-live-checks) | the deployed app works | see table |
@@ -32,7 +32,7 @@ laptop (CPU only) was 57–211 s across two runs on the same day, most of it the
 | `test_guardrail_grounding.py` | 54 | number/link grounding on real chunk text in English, Hindi and Hinglish; re-check after repair; citation restriction; judge alignment; similarity recording never changing a verdict |
 | `test_eligibility.py` | 51 | the rule engine: age/income boundaries (inclusive), null rules, missing fields, gender, occupation, a decisive failure outranking missing data, Indian digit grouping |
 | `test_llm_client_policy.py` | 35 | error classification; no retry on quota/auth/too-large; waits only for per-minute limits; per-request deadline; provider text never reaches a response |
-| `test_review_fixes.py` | 33 | one regression test group per finding from the adversarial code review |
+| `test_review_fixes.py` | 34 | one regression test group per finding from the adversarial code review |
 | `test_api.py` | 32 | endpoint contracts through the real retriever: verified answer with citations, out-of-scope refusal, repair, block, fabricated citations, fail-closed, length limit (400), 503 without a key |
 | `test_guardrail.py` | 28 | `decide()` at every boundary, fabricated citation ids, fail-closed |
 | `test_eval_run.py` | 35 | OFF/ON pairing, infra-failure exclusion from both conditions, refusal detection, report and README publish guards |
@@ -43,14 +43,15 @@ laptop (CPU only) was 57–211 s across two runs on the same day, most of it the
 | `test_prompts_and_model_lock.py` | 15 | prompt placeholders, the repair prompt not containing the raw question, thread-safe model loading |
 | `test_eval_common.py` | 9 | stratified selection, Wilson intervals, AUROC, fact matching with digit boundaries |
 | `test_eval_retrieval.py` | 7 | Recall@k, MRR, threshold sweep |
+| `test_human_labels.py` | 16 | the annotation sample (strata, weights, blind sheets), label scoring (κ, weighted accuracy, two-judge rules), LaTeX output, malformed number items, NLI helpers |
 | `test_paper_eval.py` | 18 | the 279-question paper set: per-failure-mode AUROC, McNemar, paired language analysis |
 | `test_second_judge.py` | 6 | second-judge loading, pairing of claims, Cohen's κ, report building |
 | `test_rescore_facts.py` | 5 | key-fact re-scoring with Hindi / Hinglish / unit variants |
 | `test_e2e_breakdown.py` | 4 | per-type OFF vs ON refusal tables |
 | `test_retriever_embed.py` | 3 | similarity reuses Chroma's stored passage vectors, identical to re-embedding; only claims are encoded |
-| **Total** | **619** | |
+| **Total** | **636** | |
 
-**Result:** 619 passed, 0 failed (full run, exit code 0, 19 Dec 2026).
+**Result:** 636 passed, 0 failed (full run, exit code 0, 25 Dec 2026).
 
 CI (`.github/workflows/ci-deploy.yml`) runs the same suite on every push to main and every pull request into main: it validates the data, builds the index, runs the tests and scans tracked files for secrets; a separate parallel job builds and smoke-tests the Docker image.
 

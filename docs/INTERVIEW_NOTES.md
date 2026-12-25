@@ -45,7 +45,7 @@ can back them up.
 > isn't my model grading itself.
 >
 > It's FastAPI, ChromaDB and a local multilingual embedding model, with a
-> Streamlit frontend, 619 tests that run with no network calls, Dockerised and smoke-tested in CI, and deployed on Streamlit Community Cloud. It answers in English, Hindi and Hinglish.
+> Streamlit frontend, 636 tests that run with no network calls, Dockerised and smoke-tested in CI, and deployed on Streamlit Community Cloud. It answers in English, Hindi and Hinglish.
 
 **If you have 30 seconds instead:** "A RAG assistant for Indian government
 schemes where every answer is fact-checked claim-by-claim against the retrieved
@@ -245,7 +245,7 @@ gain; the retriever interface is small enough to swap later.
 pre-built index. Docker makes that one artifact that runs identically everywhere,
 and it lets me build the index at image-build time so a broken corpus fails the
 build instead of reaching users.
-*CI:* 619 tests run on every push and pull request to main, along with data validation, a credential scan and a container build-and-smoke-test. It doesn't block the live deploy, because Streamlit Cloud rebuilds on push either way, so the real gate is merging through a pull request.
+*CI:* 636 tests run on every push and pull request to main, along with data validation, a credential scan and a container build-and-smoke-test. It doesn't block the live deploy, because Streamlit Cloud rebuilds on push either way, so the real gate is merging through a pull request.
 
 ---
 
@@ -418,7 +418,7 @@ Bullets 1–2 quote the 279-question benchmark. The older 50-question figures in
 > the judge, caught **100%** of 210 injected wrong numbers.
 
 **3.**
-> Engineered a rule-based eligibility engine (pure Python, 141 eligibility tests within a 619-test suite that makes no network calls) that returns an auditable per-rule reason and an explicit NEED_MORE_INFO state instead of guessing, with every rule traceable to the official source sentence it was derived from; calibrated the retrieval refusal threshold on 22 measured queries, with GitHub Actions CI running the tests and a container smoke test on every push and pull request to main.
+> Engineered a rule-based eligibility engine (pure Python, 141 eligibility tests within a 636-test suite that makes no network calls) that returns an auditable per-rule reason and an explicit NEED_MORE_INFO state instead of guessing, with every rule traceable to the official source sentence it was derived from; calibrated the retrieval refusal threshold on 22 measured queries, with GitHub Actions CI running the tests and a container smoke test on every push and pull request to main.
 
 **If asked why two generators** (say this plainly): with my production generator
 (temperature 0, strict grounding prompt) the guardrail had almost nothing to catch.

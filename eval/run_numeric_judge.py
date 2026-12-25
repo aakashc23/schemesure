@@ -31,6 +31,7 @@ import argparse
 import io
 import json
 import random
+import re
 import sys
 import time
 from datetime import date
@@ -43,6 +44,35 @@ from eval.common import fmt_interval  # noqa: E402
 
 RUN_DIR = ROOT / "eval" / "runs" / "numeric_perturbation"
 KIND_ORDER = ("perturbed_in", "faithful_original", "perturbed_out", "faithful_format")
+_DEVANAGARI = re.compile("[\u0966-\u096F]")
+_TO_ASCII = str.maketrans("०१२३४५६७८९", "0123456789")
+# A digit run followed by a plural or ordinal suffix ("२०००००s", "१०th").
+_SUFFIXED = re.compile(r"\d(?:s|th|st|nd|rd)\b")
+
+
+def has_devanagari_digits(text: str) -> bool:
+    return bool(_DEVANAGARI.search(text))
+
+
+def malformed_reason(item: dict) -> str | None:
+    """
+    Why a reformatted ("faithful_format") item is malformed, or None if clean.
+
+    The item builder has a known bug (docs/PAPER_PLAN.md §3.3): converting
+    "N lakhs" to digits leaves the plural "s" ("Rs. २०००००s"), ordinals become
+    "१०th", and toll-free numbers get Indian grouping or Devanagari digits. Such
+    items are not natural text, so results are also reported without them.
+    """
+    if item.get("kind") != "faithful_format":
+        return None
+    claim = item["claim"]
+    if _SUFFIXED.search(claim.translate(_TO_ASCII)) and (
+        has_devanagari_digits(claim) or not _SUFFIXED.search(item["original"])
+    ):
+        return "suffix"
+    if str(item.get("value", "")).startswith("1800") and len(str(item["value"])) >= 10:
+        return "phone_number"
+    return None
 
 
 def ordered_items(items: list[dict], seed: int) -> list[dict]:
@@ -113,11 +143,18 @@ def main() -> int:
     parser.add_argument("--kinds", default=",".join(KIND_ORDER),
                         help="comma-separated item kinds to judge (default: all)")
     parser.add_argument("--report-only", action="store_true")
+    parser.add_argument("--results-name", default="judge_results",
+                        help="basename of the .jsonl/.md outputs (a re-run after a code "
+                             "change gets its own name so the original stays intact)")
+    parser.add_argument("--only-devanagari", action="store_true",
+                        help="judge only items whose claim contains Devanagari digits")
     args = parser.parse_args()
 
     items_path = RUN_DIR / "items.jsonl"
-    results_path = RUN_DIR / "judge_results.jsonl"
+    results_path = RUN_DIR / f"{args.results_name}.jsonl"
     items = [json.loads(line) for line in io.open(items_path, encoding="utf-8") if line.strip()]
+    if args.only_devanagari:
+        items = [i for i in items if has_devanagari_digits(i["claim"])]
     done: dict[str, dict] = {}
     if results_path.exists():
         for line in io.open(results_path, encoding="utf-8"):
@@ -179,8 +216,9 @@ def main() -> int:
                 time.sleep(args.delay)
 
     results = list(done.values())
-    (RUN_DIR / "judge_results.md").write_text(build_report(results, meta), encoding="utf-8")
-    print(f"Wrote {RUN_DIR / 'judge_results.md'} ({len(results)} items)")
+    out_md = RUN_DIR / f"{args.results_name}.md"
+    out_md.write_text(build_report(results, meta), encoding="utf-8")
+    print(f"Wrote {out_md} ({len(results)} items)")
     return 0
 
 

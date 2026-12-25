@@ -302,8 +302,16 @@ questions perfectly (AUROC 1.000, 45/45 refused). It barely separates fake schem
 Those questions retrieve confident evidence about the wrong scheme. This is why the
 claim check exists.
 
-**Not yet done (needs people):** human labels of ~300 claim–passage pairs to
-validate the judges, and a native-speaker review of the Hindi and Hinglish questions.
+**7. An NLI verifier** (`eval/runs/nli_verifier/`, 0 LLM calls). A multilingual NLI
+model ranks claims much like the judges (AUROC 0.92). But at a fixed threshold it
+rejects 48% of sentences copied word for word from the evidence, so it is a usable
+score but not yet a gate.
+
+**The paper** is drafted in ACL format in [`paper/`](paper/). It is anonymous, and
+every number comes from `eval/runs/`. **Still needs people:** two annotators labelling
+300 claim–passage pairs, and a native Hindi speaker reviewing the questions. The
+sheets and instructions are ready in [`eval/human_labels/`](eval/human_labels/GUIDELINES.md).
+See [`paper/README.md`](paper/README.md) for venues and the submission checklist.
 
 ### The first evaluation: 50 questions
 
@@ -376,7 +384,7 @@ A single averaged "refusal rate" would hide the only interesting part.
 | Rules | Plain Python + JSON per scheme | Auditable, exact, testable |
 | UI | Streamlit over HTTP | No business logic in the frontend |
 | Monitoring | SQLite (`llm_calls.db`) | Every call logged; `/metrics` reads real measurements |
-| Tests | pytest — **619 tests, no network calls** | LLM always mocked; retrieval is real |
+| Tests | pytest — **636 tests, no network calls** | LLM always mocked; retrieval is real |
 | Container | Docker (`Dockerfile` + `start.sh`) | Two processes, one port; index built at build time |
 | Live host | Streamlit Community Cloud | Free, and redeploys on every push to `main` |
 | CI | GitHub Actions | Validate data → build index → tests → secret scan; in parallel, Docker build + smoke test |
@@ -485,7 +493,7 @@ The UI is at `http://localhost:8501`, the API docs at `http://localhost:8000/doc
 Useful commands:
 
 ```bash
-python -m pytest -q                                  # 619 tests, no API key needed
+python -m pytest -q                                  # 636 tests, no API key needed
 python scripts/validate_data.py                      # validate the corpus
 python scripts/build_golden_set.py                   # rebuild + verify the golden set
 python -m eval.run_retrieval --variants raw          # retrieval benchmark, 0 LLM calls
@@ -574,14 +582,17 @@ app/     config.py schemas.py llm_client.py prompts.py main.py
 core/    ingest.py query_normalizer.py retriever.py generator.py
          guardrail.py eligibility.py answer_cache.py
 data/    schemes/ (15 .md + 15 .rules.json)   raw/ (API responses)
-eval/    golden_set.jsonl  paper_set.jsonl  run_retrieval.py  run_eval.py
-         run_second_judge.py  run_numeric_perturbation.py  run_numeric_judge.py
-         rescore_facts.py  key_fact_variants.json  e2e_breakdown.py  common.py
-         retrieval_results.md  threshold_results.md  results.md  runs/
+eval/    golden_set.jsonl  paper_set.jsonl  DATASET_CARD.md  run_retrieval.py
+         run_eval.py  run_second_judge.py  run_nli_verifier.py
+         run_numeric_perturbation.py  run_numeric_judge.py  rescore_facts.py
+         key_fact_variants.json  e2e_breakdown.py  score_human_labels.py  common.py
+         retrieval_results.md  threshold_results.md  results.md  runs/  human_labels/
+paper/   main.tex  refs.bib  make_numbers.py  README.md  (anonymous ACL paper)
 scripts/ fetch_schemes.py build_rules.py validate_data.py
-         build_golden_set.py build_paper_set.py make_verify_checklist.py
+         build_golden_set.py build_paper_set.py build_annotation_set.py
+         make_verify_checklist.py
          scan_secrets.py deploy_hf.py update_readme_eval.py
-tests/   619 tests
+tests/   636 tests
 docs/    PROGRESS_REPORT.md ARCHITECTURE.md RESEARCH.md PAPER_PLAN.md ROADMAP.md
          DEMO_GUIDE.md TEST_REPORT.md DECISIONS.md LEARN.md
          INTERVIEW_NOTES.md DEPLOYMENT.md VERIFY_CHECKLIST.md

@@ -14,7 +14,7 @@ each is linked.
 > Since then, the evaluation gaps in §1 and §3 have largely closed: a 279-question,
 > translation-paired benchmark was run with the guardrail OFF and ON, along with a
 > fact-inventing baseline generator, a second-family judge and the number-perturbation
-> judge. The suite is now 619 tests. Current results: [`README.md` § Evaluation](../README.md#evaluation)
+> judge. The suite is now 636 tests. Current results: [`README.md` § Evaluation](../README.md#evaluation)
 > and [`PAPER_PLAN.md`](PAPER_PLAN.md) §3. Still open: human labels, NLI, plain-LLM
 > baseline, corpus growth.
 

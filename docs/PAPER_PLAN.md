@@ -372,6 +372,49 @@ failures (16–17 Dec 2026).
   (item 5). A two-judge rule ("block only if both flag") is worth testing on the human
   labels.
 
+### 3.7 NLI verifier — `eval/runs/nli_verifier/report.md`
+
+Item 5, machine half. `eval/run_nli_verifier.py` scores every judged claim (1,377: OFF
+and ON, both runs) and every number item with a multilingual NLI cross-encoder
+(`MoritzLaurer/mDeBERTa-v3-base-xnli-multilingual-nli-2mil7`): the maximum
+entailment probability over the same top-5 passages. 0 LLM calls, CPU.
+
+| | agree w/ Qwen | κ | AUROC | agree w/ gpt-oss | κ | AUROC |
+|---|---|---|---|---|---|---|
+| all 1,377 claims (threshold 0.5) | 84.7% | 0.68 | 0.92 | 85.3% | 0.70 | 0.93 |
+
+| Number items | NLI flags | judge | rule |
+|---|---|---|---|
+| correct, original (106) | **48.1%** | 0.9% | 0% |
+| correct, reformatted, clean (205) | 50.7% | 21.5% | 0% |
+| wrong, absent (106) | 86.8% | 100% | 100% |
+| wrong, in evidence (104) | 82.7% | 100% | 0% |
+
+- **Ranking signal yes, gate no.** NLI ranks claims much like the judges (AUROC 0.92–0.93)
+  but at 0.5 it rejects about half of sentences copied verbatim from the evidence
+  (checked by hand: not a bug; it scores long, list-formatted passages low). It is
+  better than similarity on in-evidence swaps (AUROC 0.79 vs 0.53) but far below the
+  judge. Calibrating it needs the human labels.
+
+### 3.8 Devanagari digits normalised before the judge (fix for §3.3)
+
+`core.guardrail.judge_claims` now rewrites Devanagari digits as ASCII in the judge's
+copy of claims and evidence (the user-facing claim keeps its digits). The 106
+Devanagari-digit items were re-judged (`judge_results_digitfix.jsonl`); results go
+into the paper via `paper/make_numbers.py`. The malformed-item rule is now code
+(`eval.run_numeric_judge.malformed_reason`): 32 of 237 reformatted items, and the
+clean false-alarm rates are 40/84 (Devanagari) and 4/121 (grouping / lakh).
+
+### 3.9 The paper and the human-label kits
+
+- `paper/main.tex`: the anonymous ACL-format paper, with every number from
+  `eval/runs/`; missing numbers print in red. See `paper/README.md` for building,
+  venues and the submission checklist.
+- `eval/human_labels/`: 300 stratified claims for 2 annotators (all 76 judge
+  disagreements + 112 each where both judges reject / support, with weights), a
+  language-review sheet for the 93 concepts, guidelines, and
+  `eval/score_human_labels.py`, which writes the report and the paper's numbers.
+
 ## 4. What is still needed, in order
 
 | # | Experiment | Needs | Output |
@@ -384,10 +427,11 @@ failures (16–17 Dec 2026).
 | 2e | ~~Hindi / Hinglish key-fact wordings~~ **Done** (§3.4c): the Hindi fact-coverage gap was a scoring artefact (hi 32% → 92% by hand) | — | `eval/rescore_facts.py`, `eval/key_fact_variants.json` |
 | 3 | ~~E9b: LLM judge on the number test, all items~~ **Done** (§3.3): 104/104 in-evidence swaps caught; 47% false alarms on Devanagari digits. Paraphrased claims still open | — | `eval/runs/numeric_perturbation/judge_results.md` |
 | 4 | ~~Second-family judge on the same claims~~ **Done** (§3.6): 94.1% agreement, κ 0.88 on 1,087 OFF claims; independent audit of ON finds no unsupported scheme fact among 290 delivered claims | — | `eval/run_second_judge.py`, `eval/runs/second_judge/` |
-| 5 | Human labels: ~300 (claim, passage) pairs, 2 annotators, Cohen's κ; LLM judge vs NLI vs similarity vs hybrid | 2 people, ~6 hours each; a multilingual NLI model | RQ4 table |
-| 6 | Native-speaker review of the Hindi and Hinglish questions | 1 Hindi speaker, ~2 hours | fixes to `build_paper_set.py` |
+| 5 | Human labels: 300 (claim, passage) pairs, 2 annotators, Cohen's κ; LLM judge vs NLI vs two-judge rules. **Kit ready** (§3.9) and **NLI scored** (§3.7); only the labelling remains | 2 people, ~3–4 hours each | `eval/human_labels/report.md`, paper Table 7 |
+| 6 | Native-speaker review of the Hindi and Hinglish questions. **Sheet ready** (`eval/human_labels/language_review.csv`) | 1 Hindi speaker, ~2 hours | fixes to `build_paper_set.py` |
+| 7 | ~~Write the paper~~ **Drafted** (`paper/main.tex`, 8 pages incl. references); fill in human labels, then authors and the guide review | authors | submission |
 
-Items 1–4 are done. After §3.4, the order changes: **5 (human labels)
+Items 1–4 are done, the paper is drafted, and items 5–6 only need people (kits in `eval/human_labels/`). Target: NAACL 2027 SRW, 11 Jan 2027 (see `paper/README.md`). Earlier note — after §3.4, the order changed: **5 (human labels)
 and 4 (second judge) are now the core of the paper**, since the main measured effect
 of the guardrail is judge error; 2c is a prerequisite for 5, and 2b decides whether
 the guardrail's benefit can be shown at all. Item 6 is still required before
