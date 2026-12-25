@@ -307,6 +307,10 @@ model ranks claims much like the judges (AUROC 0.92). But at a fixed threshold i
 rejects 48% of sentences copied word for word from the evidence, so it is a usable
 score but not yet a gate.
 
+**8. A fix measured.** The judge used to reject about half of correct claims written
+with Devanagari digits (६००० for 6000). Now it sees them as ASCII digits, and false
+alarms on these items fell from 40 of 84 to 2 of 84.
+
 **The paper** is drafted in ACL format in [`paper/`](paper/). It is anonymous, and
 every number comes from `eval/runs/`. **Still needs people:** two annotators labelling
 300 claim–passage pairs, and a native Hindi speaker reviewing the questions. The

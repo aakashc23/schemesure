@@ -115,9 +115,11 @@ Reformatted items by kind (judge false alarms):
 
 | Reformat | all items | excluding malformed items |
 |---|---|---|
-| Devanagari digits (६००० for 6000) | 58/106 (54.7%) | **42/89 (47.2%)** |
-| Indian grouping / lakh wording | 11/131 (8.4%) | 4/120 (3.3%) |
-| total | 69/237 (29.1%) | 46/209 (22.0%) |
+| Devanagari digits (६००० for 6000) | 58/106 (54.7%) | **40/84 (47.6%)** |
+| Indian grouping / lakh wording | 11/131 (8.4%) | 4/121 (3.3%) |
+| total | 69/237 (29.1%) | 44/205 (21.5%) |
+
+*(Malformed items are now identified by code, `eval.run_numeric_judge.malformed_reason`: 32 items. An earlier hand count gave 28; the table uses the code.)*
 
 - **The two checks are complementary, in both directions.** The rule catches every
   number absent from the evidence and never misreads a format; the judge catches every
@@ -125,11 +127,11 @@ Reformatted items by kind (judge false alarms):
   digits. Together ("either flags") they catch 100% of wrong numbers; the judge's
   format false alarms are the cost.
 - **Practical fix:** normalise Devanagari digits to ASCII in claims and evidence before
-  the judge call, as the rule already does. Not yet implemented; none of the 78 Hindi
+  the judge call, as the rule already does. **Implemented** (§3.8); none of the 78 Hindi
   answers delivered in §3.4b (41 OFF, 37 ON) contains a Devanagari digit, so the
   end-to-end results are not affected by this weakness.
-- **Known item-builder bug (do not cite the raw 29.1% alone).** 28 of the 237
-  reformatted items are malformed or unnatural, and the judge rejects 23 of them:
+- **Known item-builder bug (do not cite the raw 29.1% alone).** 32 of the 237
+  reformatted items are malformed or unnatural, and the judge rejects 25 of them:
   lakh→digits conversion leaves the plural "s" ("Rs. २०००००s", "₹ 25,00,000s"), toll-free
   numbers get Indian grouping ("1,80,01,11,979") or Devanagari digits, and ordinals become
   "१०th". The rule-only results (E9) are unaffected, since the rule normalises them. The
@@ -400,8 +402,10 @@ entailment probability over the same top-5 passages. 0 LLM calls, CPU.
 
 `core.guardrail.judge_claims` now rewrites Devanagari digits as ASCII in the judge's
 copy of claims and evidence (the user-facing claim keeps its digits). The 106
-Devanagari-digit items were re-judged (`judge_results_digitfix.jsonl`); results go
-into the paper via `paper/make_numbers.py`. The malformed-item rule is now code
+Devanagari-digit items were re-judged (`judge_results_digitfix.jsonl`, 0 failures):
+**false alarms on well-formed items fell from 40/84 (47.6%) to 2/84 (2.4%)**, and from
+58 to 8 of all 106 (the remaining 6 are malformed items). The paper gets these numbers
+from `paper/make_numbers.py`. The malformed-item rule is now code
 (`eval.run_numeric_judge.malformed_reason`): 32 of 237 reformatted items, and the
 clean false-alarm rates are 40/84 (Devanagari) and 4/121 (grouping / lakh).
 

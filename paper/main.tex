@@ -12,6 +12,8 @@
 \usepackage{multirow}
 \usepackage{amsmath}
 \usepackage{xcolor}
+\usepackage{url}
+\makeatletter\g@addto@macro{\UrlBreaks}{\do\-\do\_}\makeatother
 \usepackage{tikz}
 \usetikzlibrary{positioning,arrows.meta,shapes.geometric}
 
@@ -171,8 +173,8 @@ failure modes, and measure verification errors by language.
 Yojana, PM Mudra, PMSBY, PMJJBY, PM SVANidhi, PM Ujjwala, Stand-Up India, PMAY-Urban,
 national scholarships), fetched from official government sources only. Pages are
 split by section heading into 312 passages of at most 110 tokens, each with scheme,
-section, source URL and verification date. Two well-known schemes whose official
-pages could not be fetched (Ayushman Bharat PM-JAY, Sukanya Samriddhi Yojana) were
+section, source URL and verification date. Two well-known schemes for which no usable
+official page was found (Ayushman Bharat PM-JAY, Sukanya Samriddhi Yojana) were
 deliberately left out and serve as ``not indexed'' test cases.
 
 \paragraph{Questions.} 93 question concepts, each written in English, Hindi
@@ -246,7 +248,7 @@ refuses (fail-closed).}
 
 \paragraph{Retrieval and gate.} The question is rewritten in English (one LLM
 call), embedded with a multilingual sentence encoder
-\citep[\texttt{paraphrase-multilingual-MiniLM-L12-v2};][]{reimers-gurevych-2020-making}
+\citep[\path{paraphrase-multilingual-MiniLM-L12-v2};][]{reimers-gurevych-2020-making}
 and matched against the passages by cosine similarity. If the best score is below
 $\tau=0.45$, the system refuses without drafting. $\tau$ was set between the lowest
 answerable and the highest off-topic score on 22 development queries.
@@ -343,9 +345,10 @@ independent replicate run gave 141 vs 153 ($p=0.002$).}
 \end{table}
 
 Table~\ref{tab:strict} shows a small, significant gain in correct refusals. Reading
-every case changes its interpretation. \textbf{The strict generator did not invent
-facts about unanswerable questions}: every OFF answer to an unanswerable question
-that was not counted as a refusal opens with an explicit decline (``I do not have
+every case (in the replicate run) changes its interpretation. \textbf{The strict
+generator did not invent facts about unanswerable questions}: all 33 OFF answers to
+unanswerable questions that were not counted as refusals open with an explicit
+decline (``I do not have
 official information on \ldots''), then adds facts about the look-alike scheme. The
 guardrail turns such decline-plus-redirect answers into clean refusals.
 \textbf{Most claims the judge rejects are true}: of the 10 claims it rejected in
@@ -393,7 +396,11 @@ generator answers everything else, inventing schemes (a ``Pradhan Mantri Shree
 Shakti Yantra'') and amounts (PMAY-G instalments that do not add up to the stated
 total). The judge rejects 561 of 783 claims in OFF answers; ON delivers 43 claims,
 none rejected (BLOCK 91, REPAIR 27, PASS 1). LLM calls: 1.68 $\rightarrow$ 3.52 per
-question.
+question. Two caveats: ``rejected'' means not stated in the retrieved passages, so
+some of the 561 are true outside knowledge (a helpline number) and the count is an
+upper bound on false claims, while the refusal counts do not depend on it; and only
+unanswerable questions were run in this condition, so its over-blocking is not
+measured.
 
 \paragraph{Grounded substitution.} Of the 9 unanswerable questions ON still
 answered, 4 hedge explicitly and 1 arguably answers correctly. The other 4 quietly
@@ -471,7 +478,7 @@ evidence. Each item is judged alone with its own top-5 evidence.
 Item & $n$ & rule & judge & NLI & sim. \\
 \midrule
 Correct, original & 106 & 0\% & 0.9\% & \NLIorig & 4.7\% \\
-Correct, reformatted & 237 & 0\% & 29.1\% & \NLIfmt & 4.6\% \\
+Correct, reformat. & 237 & 0\% & 29.1\% & \NLIfmt & 4.6\% \\
 Wrong, absent & 106 & \textbf{100\%} & \textbf{100\%} & \NLIout & 5.7\% \\
 Wrong, in evidence & 104 & 0\% & \textbf{100\%} & \NLIin & 1.0\% \\
 \bottomrule
@@ -607,19 +614,19 @@ the released scripts and every number was checked against their outputs.
 \label{app:repro}
 
 Every table is produced by a script from saved run outputs, with 0 additional LLM
-calls: gate and language analysis (\texttt{eval/paper\_analysis.py}); end-to-end
-runs and per-type breakdowns (\texttt{eval/run\_eval.py},
-\texttt{eval/e2e\_breakdown.py}); second judge
-(\texttt{eval/run\_second\_judge.py}); NLI (\texttt{eval/run\_nli\_verifier.py});
-number test (\texttt{eval/run\_numeric\_perturbation.py},
-\texttt{eval/run\_numeric\_judge.py}); fact re-scoring
-(\texttt{eval/rescore\_facts.py}); human labels
-(\texttt{scripts/build\_annotation\_set.py}, \texttt{eval/score\_human\_labels.py}).
+calls: gate and language analysis (\path{eval/paper_analysis.py}); end-to-end
+runs and per-type breakdowns (\path{eval/run_eval.py},
+\path{eval/e2e_breakdown.py}); second judge
+(\path{eval/run_second_judge.py}); NLI (\path{eval/run_nli_verifier.py});
+number test (\path{eval/run_numeric_perturbation.py},
+\path{eval/run_numeric_judge.py}); fact re-scoring
+(\path{eval/rescore_facts.py}); human labels
+(\path{scripts/build_annotation_set.py}, \path{eval/score_human_labels.py}).
 Paired comparisons use the exact McNemar test; intervals are Wilson 95\%. Models:
-generator, splitter and judge \texttt{qwen3.8-27b}; second judge
-\texttt{gpt-oss-120b} (with a larger output budget, since it reasons first); NLI
-\texttt{mDeBERTa-v3-base-xnli-multilingual-nli-2mil7}; embeddings
-\texttt{paraphrase-multilingual-MiniLM-L12-v2}. Runs used a free API tier over
+generator, splitter and judge \path{qwen3.8-27b}; second judge
+\path{gpt-oss-120b} (with a larger output budget, since it reasons first); NLI
+\path{mDeBERTa-v3-base-xnli-multilingual-nli-2mil7}; embeddings
+\path{paraphrase-multilingual-MiniLM-L12-v2}. Runs used a free API tier over
 several days, with resumable checkpoints; quota errors are retried, never scored.
 
 \section{Prompts}
