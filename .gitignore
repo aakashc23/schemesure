@@ -58,3 +58,13 @@ _checkpoint.json
 eval/cache/
 eval/**/_checkpoint*.json
 eval/raw_results.previous.json
+
+# ---- Paper build artefacts (main.pdf is kept) ----
+paper/*.aux
+paper/*.bbl
+paper/*.blg
+paper/*.log
+paper/*.out
+paper/*.fls
+paper/*.fdb_latexmk
+paper/*.synctex.gz

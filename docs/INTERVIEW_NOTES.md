@@ -35,11 +35,17 @@ can back them up.
 > cited actually exists, and *Python* decides whether to publish, repair or
 > refuse. An LLM judging its own work is not a control, it's another generation.
 >
-> I measured it both ways, guardrail off versus on, on a preliminary 20-question subset of my 50-question golden set; the full 50-question run has not been done yet.
-> *(quote your headline numbers from `eval/results.md`)*
+> I measured it both ways, guardrail off versus on, on 279 translation-paired
+> questions in three languages. The honest headline has two halves. With my
+> production generator, which is strict and grounded, the guardrail barely had
+> anything to catch: refusals of unanswerable questions went from 146 to 152 of 174,
+> and most of what the judge flagged was true. With a generator that's allowed to
+> invent, it's a different story: correct refusals go from **55 to 165 of 174**. A
+> judge from a different model family agrees with mine on **94%** of claims, so that
+> isn't my model grading itself.
 >
 > It's FastAPI, ChromaDB and a local multilingual embedding model, with a
-> Streamlit frontend, 592 tests that run with no network calls, Dockerised and smoke-tested in CI, and deployed on Streamlit Community Cloud. It answers in English, Hindi and Hinglish.
+> Streamlit frontend, 636 tests that run with no network calls, Dockerised and smoke-tested in CI, and deployed on Streamlit Community Cloud. It answers in English, Hindi and Hinglish.
 
 **If you have 30 seconds instead:** "A RAG assistant for Indian government
 schemes where every answer is fact-checked claim-by-claim against the retrieved
@@ -73,10 +79,14 @@ Partly, and I don't claim otherwise. Two things break the circle. The judge sees
 only the evidence, never the question, so it can't be swayed by what the answer
 was *supposed* to say. And the two checks that must not be wrong are code: does
 the cited chunk exist, and is the unsupported ratio over the limit. Those are set
-membership and arithmetic — code gets them right every time. The honest residual
-risk is that judge and generator share a blind spot, because they're the same
-model family. The fix is a different model as judge plus a human-labelled subset;
-I'd do that next.
+membership and arithmetic — code gets them right every time. The residual risk
+was that judge and generator share a blind spot, because they're the same model
+family. So I re-judged 1,087 claims with `gpt-oss-120b`, a different family: 94.1%
+agreement, Cohen's κ 0.88. On the run where the generator invents facts, the second
+judge flagged slightly *more* than mine. It also audited what the guardrail actually
+delivered and found no unsupported scheme fact among 290 claims. What's still
+missing is human labels: the two judges share some errors, so neither is ground
+truth.
 
 **4. What's the fabricated-citation check, and why does it matter?**
 The judge must name the chunk supporting each claim. Sometimes it marks a claim
@@ -235,7 +245,7 @@ gain; the retriever interface is small enough to swap later.
 pre-built index. Docker makes that one artifact that runs identically everywhere,
 and it lets me build the index at image-build time so a broken corpus fails the
 build instead of reaching users.
-*CI:* 592 tests run on every push and pull request to main, along with data validation, a credential scan and a container build-and-smoke-test. It doesn't block the live deploy, because Streamlit Cloud rebuilds on push either way, so the real gate is merging through a pull request.
+*CI:* 636 tests run on every push and pull request to main, along with data validation, a credential scan and a container build-and-smoke-test. It doesn't block the live deploy, because Streamlit Cloud rebuilds on push either way, so the real gate is merging through a pull request.
 
 ---
 
@@ -358,33 +368,69 @@ since that host has no build step.
 *Lesson: infrastructure assumptions expire. Keep the architecture portable so a
 host change is a deployment change, not a rewrite.*
 
+**13. The big benchmark didn't show what I expected.**
+On 279 questions, the guardrail raised refusals of unanswerable questions only from
+146 to 152 of 174. When I read every case, the reason was good news in disguise: my
+generator wasn't inventing anything. Every unanswerable question it "answered"
+opened with "I do not have official information on…" and then added true facts
+about a lookalike scheme. Most claims the judge flagged were *true*, so the
+"unsupported claim rate" was measuring judge mistakes, not hallucinations. I didn't
+bury that. I added a baseline generator that is allowed to use its own knowledge,
+re-ran it, and the effect became large and clear (55 → 165 of 174). I also added a
+second judge from another model family, so the result doesn't rest on Qwen grading
+itself.
+*Lesson: read the cases behind the metric before you believe the metric, and
+design the experiment so the thing you're testing has a chance to fail.*
+
+**14. Hindi answers looked far less accurate, and they weren't.**
+Key-fact coverage said Hindi answers contained 32% of the expected facts versus 84%
+for English. The checker matched English strings, so "वयस्क महिला" never matched
+"adult woman". I wrote Hindi and Hinglish wordings for every fact *before* looking
+at any answers, so I couldn't tune them to the outputs, and re-scored with zero LLM
+calls: 78% automatically, 92% by hand, level with English. Re-scoring also found a
+matcher bug: the dot in "Rs.50,000" was read as a decimal point.
+*Lesson: when one language looks much worse, check the measuring stick first.*
+
 ---
 
 ## Resume bullets
 
-Use the real numbers from `eval/results.md`. Placeholders marked `<...>`.
+Use the real numbers from `eval/runs/` (summarised in `docs/PAPER_PLAN.md` §3).
+Bullets 1–2 quote the 279-question benchmark. The older 50-question figures in
+`eval/results.md` still hold, but they are a smaller run.
 
 **1.**
 > Built and deployed a hallucination-aware RAG assistant for Indian government
 > welfare schemes (FastAPI, ChromaDB, Streamlit, Docker) serving 15 central
-> schemes across 312 indexed passages in English, Hindi and Hinglish; a
-> claim-level verification layer cut the unsupported-claim rate in delivered
-> answers from **3.3%** to **0.0%** on a 50-question benchmark (measured with the same LLM judge that approves answers).
+> schemes across 312 indexed passages in English, Hindi and Hinglish; on a
+> 279-question translation-paired benchmark, claim-level verification raised
+> correct refusals of unanswerable questions from **32%** to **95%** (55 → 165 of
+> 174, McNemar p < 0.001) against a fact-inventing generator, validated by a
+> second-family LLM judge (94% agreement, Cohen's κ 0.88).
 
 **2.**
 > Designed a four-stage LLM guardrail — atomic claim extraction, evidence-only
 > LLM judging, Python-side citation validation, and a deterministic decision
-> policy — raising correct refusal of unanswerable questions from **78.6%** to **100.0%** while
-> holding over-blocking at **2.9%**, at a measured cost of 4 LLM calls per verified answer (7 when repaired; 3.74 per question on average across the 50-question benchmark).
+> policy — and measured its cost honestly: with a grounded production generator it
+> raised refusals of unanswerable questions from 146 to 152 of 174 (p = 0.031) at
+> 1.8× the LLM calls, and over-blocked 5 more of 105 answerable questions, all traced
+> to judge errors; paired it with a deterministic number check that, combined with
+> the judge, caught **100%** of 210 injected wrong numbers.
 
 **3.**
-> Engineered a rule-based eligibility engine (pure Python, 141 eligibility tests within a 592-test suite that makes no network calls) that returns an auditable per-rule reason and an explicit NEED_MORE_INFO state instead of guessing, with every rule traceable to the official source sentence it was derived from; calibrated the retrieval refusal threshold on 22 measured queries, with GitHub Actions CI running the tests and a container smoke test on every push and pull request to main.
+> Engineered a rule-based eligibility engine (pure Python, 141 eligibility tests within a 636-test suite that makes no network calls) that returns an auditable per-rule reason and an explicit NEED_MORE_INFO state instead of guessing, with every rule traceable to the official source sentence it was derived from; calibrated the retrieval refusal threshold on 22 measured queries, with GitHub Actions CI running the tests and a container smoke test on every push and pull request to main.
 
-**If asked what the 3.3% was** (say this plainly): the 3 baseline "unsupported" claims
-were not invented scheme facts. Two were remarks added to a decline ("the passages only
-cover X"); one was the judge wrongly rejecting a true Aadhaar fact, which the repair then
-removed, so the guardrail cost one true fact. The defensible result is the refusal one:
-11/14 → 14/14 unanswerable questions refused, with over-blocking unchanged at 1/35.
+**If asked why two generators** (say this plainly): with my production generator
+(temperature 0, strict grounding prompt) the guardrail had almost nothing to catch.
+Every unanswerable question it "answered" opened with a decline, and 9 of the 10
+claims the judge flagged on answerable questions were true. So I added a baseline
+generator that's allowed to use its own knowledge. That is where the 55 → 165
+result comes from. Both results are real; they answer different questions ("does it
+help my system?" vs "does it stop a model that fabricates?").
+
+**If asked about the older 50-question numbers** (3.3% → 0.0% unsupported, 11/14 →
+14/14 refusals): the 3 baseline "unsupported" claims were not invented scheme facts,
+and one was a true Aadhaar fact the repair removed. The 279-question run replaced it.
 
 ### Interchangeable phrasings
 
@@ -414,18 +460,29 @@ Signals seniority, and genuinely useful:
 
 Never oversell these — being straight about them reads as senior.
 
-- **The judge is the same model family as the generator**, so a shared blind spot
-  would be invisible to my evaluation. The fix is a different judge model plus a
-  human-labelled subset.
-- **50 eval questions is small**; differences of a few percent are noise, and I
-  wrote the golden set myself, so it may under-represent failure modes I didn't
-  think of. Every expected fact is at least verified to exist in the source data.
+- **The judges are not validated against humans.** A second-family judge agrees
+  94% of the time (κ 0.88), but both judges also share some errors. Human labels of
+  ~300 claim–passage pairs are the next step, and they need people, not code.
+- **The judge over-blocks, more in Hindi.** 5 extra over-blocks out of 105
+  answerable questions, all judge errors (in the first run, 3 of the 4 were in
+  Devanagari Hindi).
+  It also rejects about half of correct sentences that write numbers in Devanagari
+  digits.
+- **Grounded substitution gets through.** If the model answers about a related real
+  scheme in place of a fake one, every claim is supported, so claim checking passes
+  it. It needs a "same scheme as asked" check.
+- **279 questions is still modest**, and I wrote the set myself, so it may
+  under-represent failure modes I didn't think of. Run-to-run noise is a few
+  questions. A native speaker hasn't reviewed the Hindi/Hinglish wording yet.
+  Every expected fact is at least machine-checked against the source data.
 - **Only 15 schemes.** India has hundreds of central schemes and thousands of
   state ones. Two very well-known ones (Ayushman Bharat PM-JAY, Sukanya Samriddhi)
   are missing because I couldn't fetch them from an official source — and rather
   than write them from memory, I left them out and turned them into test cases.
-- **Key-fact matching in the eval is substring-based**, so a correct answer that
-  phrases a number differently scores as a miss.
+- **Key-fact matching in the eval is string-based**, so a correct answer worded
+  differently scores as a miss. This made Hindi look far worse than it is (32% vs
+  92% when checked by hand); I added Hindi/Hinglish fact wordings, written before
+  reading any answers.
 - **I have not load-tested it.** Single container, single worker.
 - **The live demo is not the Docker container** — it's the same code in one
   process, because the intended host stopped being free.

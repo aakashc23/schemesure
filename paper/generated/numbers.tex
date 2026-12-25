@@ -1,0 +1,12 @@
+% Written by paper/make_numbers.py from eval/runs/. Do not edit by hand.
+\renewcommand{\NLIn}{1{,}377}
+\renewcommand{\NLIagreeQ}{84.7\%}
+\renewcommand{\NLIkappaQ}{0.68}
+\renewcommand{\NLIagreeG}{85.3\%}
+\renewcommand{\NLIkappaG}{0.70}
+\renewcommand{\NLIorig}{48.1\%}
+\renewcommand{\NLIfmt}{55.3\%}
+\renewcommand{\NLIout}{86.8\%}
+\renewcommand{\NLIin}{82.7\%}
+\renewcommand{\NLIfinding}{As a ranking signal it tracks both judges (AUROC 0.92 against the production judge's verdicts, 0.93 against the second judge's), but at a fixed threshold it is miscalibrated for this text: it rejects 51 of 106 source sentences copied verbatim from the evidence (Table~\ref{tab:numbers}), mostly long, list-formatted passages. On in-evidence number swaps it is better than embedding similarity (AUROC 0.79 vs 0.53) but far below the judge. An off-the-shelf NLI model is thus usable as a score, not as a gate, until it is calibrated on labelled claims.}
+\renewcommand{\DIGITfinding}{cuts these false alarms from 40 to 2 of 84 well-formed items (58 to 8 of all 106 Devanagari-digit items), and is now part of the system's judge.}

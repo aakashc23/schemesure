@@ -444,7 +444,7 @@ code — if logic lived here, the eval would measure something users never touch
 
 ---
 
-## Part 7 — Testing: 592 tests, no internet
+## Part 7 — Testing: 636 tests, no internet
 
 Run them with `python -m pytest -q`. They need **no API key** and make **no
 network calls**, so they never flake. The suite takes several minutes on a laptop CPU,
@@ -468,6 +468,8 @@ citation check as the real thing.
 | `test_llm_client.py` | JSON extraction, rate-limit retry parsing |
 | `test_api.py` | the original 5 endpoints (/ask, /eligibility, /schemes, /health, /metrics) end-to-end with real retrieval |
 | `test_api_features.py` | /eligibility/check, /eligibility/options, /schemes/{scheme_id}, the answer cache |
+| `test_eval_*.py`, `test_paper_eval.py`, `test_e2e_breakdown.py` | the evaluation maths: confidence intervals, AUROC, McNemar, fact matching, pairing |
+| `test_second_judge.py`, `test_rescore_facts.py` | the second-judge agreement report (Cohen's κ) and the Hindi key-fact re-scoring |
 
 **Memory trick:** *fake the expensive and unpredictable thing; keep everything
 else real.*
@@ -588,7 +590,7 @@ On every push and pull request, GitHub rents a fresh Linux machine and runs:
    the data is broken, every later failure is a confusing symptom of the same
    cause.
 2. `python -m core.ingest` — build the index (the tests use real retrieval).
-3. `python -m pytest -v` — all 592 tests.
+3. `python -m pytest -v` — all 636 tests.
 4. `python scripts/scan_secrets.py --tracked` — did a credential sneak in?
 
 The whole thing takes about two minutes, and you see a ✓ or ✗ on the commit.
@@ -732,3 +734,34 @@ understands "2.5 lakh".
 
 *Trick to remember:* **retrieval benchmark = "did we find the right page?";
 end-to-end benchmark = "did we say only what the page says?"**
+
+### Then the evaluation grew up
+
+The 50-question golden set was too small to show anything with confidence, so the
+project moved to a bigger, fairer benchmark and a few extra experiments. Every
+number lives in a file under `eval/runs/`, and `docs/PAPER_PLAN.md` §3 explains each
+one.
+
+- `scripts/build_paper_set.py` → `eval/paper_set.jsonl` — **279 questions**: 93
+  question ideas, each written in English, Hindi and Hinglish. Because the three are
+  translations of each other, any difference between languages is the system's
+  fault, not the question's. 174 of them are unanswerable, split into four kinds
+  (off-topic, fake scheme, real-but-not-indexed scheme, fact the source never states).
+- `run_eval.py --generator loose` — swaps in a drafting prompt that **lets the model
+  make things up**. The real generator turned out to be so careful that the guardrail
+  had little to catch. With the loose one, correct refusals jump from 55 to 165 of
+  174. *Analogy: you can't test a smoke alarm in a room with no smoke.*
+- `eval/run_second_judge.py` — re-judges the same claims with a model from a
+  **different family** (`gpt-oss-120b`). They agree 94% of the time (Cohen's κ
+  0.88, where 1 is perfect and 0 is chance). This answers "isn't your model just
+  marking its own homework?"
+- `eval/run_numeric_perturbation.py` and `eval/run_numeric_judge.py` — take real
+  sentences, swap one number, and see who notices. The Python number rule catches
+  every number that isn't in the evidence; the LLM judge also catches numbers
+  swapped for *another* number from the evidence. Together they catch all of them.
+- `eval/rescore_facts.py` — re-scores the key facts with Hindi and Hinglish
+  wordings from `eval/key_fact_variants.json`, with no LLM calls. Hindi had looked
+  much worse than English only because the checker was matching English words.
+
+*Trick to remember:* **when a result looks too bad or too good, check the ruler
+before you blame (or praise) the thing you measured.**

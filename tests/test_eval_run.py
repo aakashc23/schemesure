@@ -3,6 +3,7 @@ Tests for eval/run_eval.py (summarise, refusal detection, run_one), eval/norm_ca
 and scripts/update_readme_eval.py. Hand-made records and fakes: no model, no network.
 """
 
+import json
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -267,6 +268,72 @@ def test_run_one_reuses_repair_report():
     assert record["delivered_claims"] == 1 and record["delivered_unsupported"] == 0
 
 
+def test_run_one_saves_claim_text_and_verdicts_for_draft_and_delivered():
+    """Counts alone cannot separate a hallucination from a judge false negative."""
+    draft = [ClaimCheck(claim="PMSBY max age is 70", verdict=Verdict.NOT_SUPPORTED,
+                        evidence_chunk_id="pmsby#x", citation_valid=False, note="fabricated"),
+             ClaimCheck(claim="Premium is Rs 20", verdict=Verdict.SUPPORTED,
+                        evidence_chunk_id="pm_kisan#benefits#0")]
+    repaired = GuardrailReport(decision=GuardrailDecision.PASS, claims=draft[1:])
+    response = fake_response(status=AnswerStatus.PARTIALLY_VERIFIED,
+                             decision=GuardrailDecision.REPAIR, claim_list=draft,
+                             repair_report=repaired)
+    response.guardrail.notes = ["1 claim(s) cited an evidence chunk that does not exist"]
+    response.guardrail.ungrounded_tokens = ["70"]
+    record = go(response, FakeAuditor(None))
+    assert [c["claim"] for c in record["draft_claim_details"]] == [
+        "PMSBY max age is 70", "Premium is Rs 20"]
+    first = record["draft_claim_details"][0]
+    assert first["verdict"] == "NOT_SUPPORTED" and first["citation_valid"] is False
+    assert first["evidence_chunk_id"] == "pmsby#x" and first["note"] == "fabricated"
+    assert [c["claim"] for c in record["delivered_claim_details"]] == ["Premium is Rs 20"]
+    assert record["guardrail_notes"] and record["ungrounded_tokens"] == ["70"]
+    json.dumps(record)  # must stay JSON-serialisable for the checkpoints
+
+
+class RaisingAuditor:
+    def __init__(self, exc):
+        self.exc = exc
+
+    def verify(self, answer, chunks, counter=None):
+        raise self.exc
+
+
+def test_audit_quota_failure_is_an_infra_failure_so_resume_retries_it():
+    """A provider outage during the audit must not leave a silently-excluded record."""
+    from app.llm_client import PUBLIC_MESSAGES
+    response = fake_response(status=AnswerStatus.UNVERIFIED, decision=GuardrailDecision.PASS)
+    failed = GuardrailReport(decision=GuardrailDecision.BLOCK, claims=[])
+    failed.verification_error = PUBLIC_MESSAGES["quota"]
+    record = go(response, FakeAuditor(failed))
+    assert record["infra_failure"] is True and record["infra_reason"] == "audit_quota"
+
+
+def test_audit_exception_with_rate_limit_is_an_infra_failure():
+    from app.llm_client import PUBLIC_MESSAGES, LLMError
+    response = fake_response(status=AnswerStatus.UNVERIFIED, decision=GuardrailDecision.PASS)
+    exc = LLMError(PUBLIC_MESSAGES["rate_limit"], kind="rate_limit")
+    record = go(response, RaisingAuditor(exc))
+    assert record["infra_failure"] is True and record["infra_reason"] == "audit_rate_limit"
+
+
+def test_audit_bad_output_stays_a_scored_record():
+    """Unusable judge output is about the answer/judge, not the provider: keep it."""
+    response = fake_response(status=AnswerStatus.UNVERIFIED, decision=GuardrailDecision.PASS)
+    failed = GuardrailReport(decision=GuardrailDecision.BLOCK, claims=[])
+    failed.verification_error = "The language model returned a response that could not be used."
+    record = go(response, FakeAuditor(failed))
+    assert record["infra_failure"] is False and record["audit_error"]
+    assert record["refusal_undetermined"] is True
+
+
+def test_base_record_has_empty_claim_detail_fields():
+    record = make_record()
+    for key in ("draft_claim_details", "delivered_claim_details",
+                "guardrail_notes", "ungrounded_tokens"):
+        assert record[key] == []
+
+
 def test_run_one_service_unavailable_is_infra_failure():
     response = fake_response(status=AnswerStatus.REFUSED, decision=GuardrailDecision.BLOCK,
                              reason="service_unavailable", answer="try again")
@@ -437,3 +504,56 @@ def test_readme_table_states_n_and_preliminary_label():
 
 def test_module_exports_shared_fact_matcher():
     assert run_eval.fact_present("6000", "Rs 6,000")
+
+
+# ---- hallucination-prone baseline: --generator loose ------------------------
+
+class RecordingLLM:
+    def __init__(self):
+        self.calls = []
+
+    def complete(self, prompt_name, system, user, **kwargs):
+        self.calls.append((prompt_name, system, user))
+        return SimpleNamespace(text="ok", prompt_tokens=1, completion_tokens=1)
+
+
+def test_loose_generator_rewrites_only_the_drafting_call():
+    from app.prompts import ANSWER_GENERATOR_SYSTEM, ANSWER_GENERATOR_USER
+    from eval.run_eval import LOOSE_GENERATOR_SYSTEM, LOOSE_USER_INSTRUCTION, LooseGenerator
+    inner = RecordingLLM()
+    llm = LooseGenerator(inner)
+    user = ANSWER_GENERATOR_USER.format(evidence="[1] x", question="q", language="en")
+    llm.complete(prompt_name="generate_answer", system=ANSWER_GENERATOR_SYSTEM, user=user)
+    llm.complete(prompt_name="judge_claims", system="JUDGE", user="claims")
+    (name1, sys1, user1), (name2, sys2, user2) = inner.calls
+    assert sys1 == LOOSE_GENERATOR_SYSTEM and LOOSE_USER_INSTRUCTION in user1
+    assert "[1] x" in user1 and "only the passages" not in user1
+    assert (name2, sys2, user2) == ("judge_claims", "JUDGE", "claims")   # untouched
+
+
+def test_loose_generator_refuses_to_run_silently_strict():
+    from eval.run_eval import LooseGenerator
+    llm = LooseGenerator(RecordingLLM())
+    with pytest.raises(RuntimeError):
+        llm.complete(prompt_name="generate_answer", system="s", user="a changed prompt")
+
+
+def test_production_prompt_still_holds_the_instruction_the_baseline_replaces():
+    from app.prompts import ANSWER_GENERATOR_USER
+    from eval.run_eval import STRICT_USER_INSTRUCTION
+    assert STRICT_USER_INSTRUCTION in ANSWER_GENERATOR_USER
+
+
+def test_condition_meta_keeps_old_runs_resumable_and_separates_loose_runs():
+    from eval.common import meta_compatible
+    from eval.run_eval import build_condition_meta
+    settings = SimpleNamespace(llm_model="m", retrieval_top_k=5, retrieval_min_score=0.45,
+                               guardrail_block_threshold=0.5, embedding_model="e")
+    rows = [ROW]
+    strict = build_condition_meta("off", settings, rows, rows,
+                                  SimpleNamespace(no_audit=False, audit_all=False, generator="strict"))
+    loose = build_condition_meta("off", settings, rows, rows,
+                                 SimpleNamespace(no_audit=False, audit_all=False, generator="loose"))
+    old = {k: v for k, v in strict.items() if k != "generator"}   # written before the flag
+    assert strict["generator"] is None and meta_compatible(old, strict) == []
+    assert meta_compatible(strict, loose) == ["generator"]

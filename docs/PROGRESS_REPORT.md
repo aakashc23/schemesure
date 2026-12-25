@@ -10,6 +10,14 @@ This report separates what is **done and measured**, what is **built but not yet
 validated**, and what is **not started**. Numbers come from files in the repository;
 each is linked.
 
+> **Update, 19 Dec 2026.** This is a snapshot of the first half and is kept as it was.
+> Since then, the evaluation gaps in §1 and §3 have largely closed: a 279-question,
+> translation-paired benchmark was run with the guardrail OFF and ON, along with a
+> fact-inventing baseline generator, a second-family judge and the number-perturbation
+> judge. The suite is now 636 tests. Current results: [`README.md` § Evaluation](../README.md#evaluation)
+> and [`PAPER_PLAN.md`](PAPER_PLAN.md) §3. Still open: human labels, NLI, plain-LLM
+> baseline, corpus growth.
+
 ---
 
 ## 1. Summary

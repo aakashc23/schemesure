@@ -426,3 +426,32 @@ class TestResumeBullets:
     def test_refuses_a_raise_that_did_not_happen(self, tmp_path, monkeypatch):
         done, _ = self._run(tmp_path, monkeypatch, 20.0, 0.0, 40.0, 40.0)
         assert not done
+
+
+class TestJudgeSeesAsciiDigits:
+    """The judge compares numbers as text, so Devanagari digits must reach it as ASCII."""
+
+    class _RecordingJudge:
+        def __init__(self):
+            self.user = ""
+
+        def complete_json(self, *, prompt_name, system, user, max_tokens, counter=None):
+            self.user = user
+            # Echo the claim text the judge was given (ASCII digits) back.
+            claim = user.rsplit("1. ", 1)[-1].strip()
+            return {"verdicts": [{"claim": claim, "verdict": "SUPPORTED",
+                                  "evidence_chunk_id": "pm_kisan#benefits#0"}]}, None
+
+    def test_claim_and_evidence_digits_are_normalised_for_the_judge_only(self):
+        from core.guardrail import judge_claims
+
+        judge = self._RecordingJudge()
+        chunk = _chunk("pm_kisan#benefits#0", "Rs. ६,००० per year in three instalments.")
+        claim = "किसानों को हर साल ₹६००० मिलते हैं।"
+        checks = judge_claims(judge, [claim], [chunk])
+
+        assert "६" not in judge.user and "6000" in judge.user and "6,000" in judge.user
+        # The user-facing claim keeps its original digits, and the verdict lines up.
+        assert checks[0].claim == claim
+        assert checks[0].verdict.value == "SUPPORTED"
+        assert checks[0].citation_valid

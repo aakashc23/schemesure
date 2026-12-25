@@ -515,9 +515,16 @@ def judge_claims(
     if not claims:
         return []
 
-    evidence = format_evidence(chunks)
+    # Devanagari digits (६००० for 6000) are rewritten as ASCII digits before the
+    # judge sees them, exactly as the Python number check already does. Measured
+    # (E9b): the judge rejected about half of CORRECT claims written with
+    # Devanagari digits, because it compared "६०००" with "6,000" as text. The
+    # claim shown to the user keeps its original digits; only the judge's copy
+    # changes.
+    evidence = format_evidence(chunks).translate(_DEVANAGARI_DIGITS)
+    judged_claims = [claim.translate(_DEVANAGARI_DIGITS) for claim in claims]
     numbered_claims = "\n".join(
-        f"{index}. {claim}" for index, claim in enumerate(claims, start=1)
+        f"{index}. {claim}" for index, claim in enumerate(judged_claims, start=1)
     )
 
     parsed, _ = llm.complete_json(
@@ -540,7 +547,7 @@ def judge_claims(
     # per claim: it keeps working when the judge trims a full stop, swaps a
     # currency symbol or prefixes "1. " (all of which broke exact-text matching).
     # Only when the counts differ do we fall back to matching normalised text.
-    claim_keys = [_text_key(claim) for claim in claims]
+    claim_keys = [_text_key(claim) for claim in judged_claims]
     by_text: dict[str, dict] = {}
     for entry in raw_verdicts:
         if isinstance(entry, dict):
